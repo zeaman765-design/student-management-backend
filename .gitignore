@@ -1,0 +1,6 @@
+node_modules/
+.env
+uploads/
+large-test.jpg
+large-test.txt
+test.txt
