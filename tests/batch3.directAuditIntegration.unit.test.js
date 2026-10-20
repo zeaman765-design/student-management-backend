@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const mongoose = require("mongoose");
 const User = require("../models/User");
+const UserRole = require("../models/UserRole");
 const Student = require("../models/student");
 const AcademicYear = require("../models/AcademicYear");
 const OrganizationalUnit = require("../models/OrganizationalUnit");
@@ -28,6 +29,7 @@ const query = (value, events, label) => {
     const result = {
         session(session) { events.push([`${label}:read`, session]); return result; },
         select() { return result; },
+        lean() { return result; },
         then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); }
     };
     return result;
@@ -43,16 +45,26 @@ const makeOperation = (name, invoke) => ({ name, invoke });
 
 const makeOperations = (events, ids) => [
     makeOperation("User deletion", async (req, res, next) => {
+        const targetUser = { _id: ids.target, disabledAt: null };
         const deleted = { _id: ids.target, name: "Legacy user" };
-        const restore = replace(User, "findByIdAndDelete", (id, options) => {
-            events.push(["domain-write", options.session]);
-            assert.equal(id, ids.target.toString());
-            return query(deleted, events, "user-delete");
-        });
+        const restores = [
+            replace(User, "findById", (id) => {
+                assert.equal(id, ids.target.toString());
+                return query(targetUser, events, "user-lookup");
+            }),
+            replace(UserRole, "find", () => query([], events, "user-roles")),
+            replace(User, "findByIdAndDelete", (id, options) => {
+                events.push(["domain-write", options.session]);
+                assert.equal(id, ids.target.toString());
+                return query(deleted, events, "user-delete");
+            })
+        ];
         try {
             req.params = { id: ids.target.toString() };
             await userController.deleteUser(req, res);
-        } finally { restore(); }
+        } finally {
+            restores.reverse().forEach((restore) => restore());
+        }
     }),
     makeOperation("Legacy User.role update", async (req, res) => {
         const updated = { _id: ids.target, role: "user" };

@@ -1,14 +1,19 @@
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
+const AcademicYear = require("../../models/AcademicYear");
+const Class = require("../../models/Class");
+const Department = require("../../models/Department");
 const File = require("../../models/File");
-const User = require("../../models/User");
-const Student = require("../../models/student");
-const Role = require("../../models/Role");
-const Permission = require("../../models/Permission");
-const RolePermission = require("../../models/RolePermission");
-const UserRole = require("../../models/UserRole");
-const StudentVerification = require("../../models/StudentVerification");
 const LecturerInvitation = require("../../models/LecturerInvitation");
+const OrganizationalUnit = require("../../models/OrganizationalUnit");
+const Permission = require("../../models/Permission");
+const Program = require("../../models/Program");
+const Role = require("../../models/Role");
+const RolePermission = require("../../models/RolePermission");
+const Student = require("../../models/student");
+const StudentVerification = require("../../models/StudentVerification");
+const User = require("../../models/User");
+const UserRole = require("../../models/UserRole");
 const AuditLog = require("../../models/AuditLog");
 const { parseConfiguredMongoTarget } = require("../../scripts/ensureFileIndexes");
 
@@ -17,11 +22,11 @@ const EXPECTED_DATABASE = "astu_batch1_test";
 const getTestCollections = () => new Map([
     ["User", User],
     ["Student", Student],
-    ["AcademicYear", mongoose.model("AcademicYear")],
-    ["Class", mongoose.model("Class")],
-    ["OrganizationalUnit", mongoose.model("OrganizationalUnit")],
-    ["Department", mongoose.model("Department")],
-    ["Program", mongoose.model("Program")],
+    ["AcademicYear", AcademicYear],
+    ["Class", Class],
+    ["OrganizationalUnit", OrganizationalUnit],
+    ["Department", Department],
+    ["Program", Program],
     ["File", File],
     ["Role", Role],
     ["Permission", Permission],
@@ -131,7 +136,7 @@ const stopAuditTracking = () => {
 
 const connectTestDatabase = async () => {
     const uri = validateTestUri();
-    await mongoose.connect(uri, { autoIndex: false });
+    await mongoose.connect(uri, { autoIndex: false, monitorCommands: true });
 
     try {
         assertSafeConnection();
