@@ -1,0 +1,61 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const {
+    DEFAULT_DEVELOPMENT_ORIGIN,
+    validateMongoUri,
+    validateJwtSecret,
+    resolveAllowedCorsOrigins,
+    createCorsOriginCallback,
+    validateRuntimeEnvironment
+} = require("../config/runtimeConfig");
+
+test("MongoDB URI validation accepts configured Mongo schemes without exposing values", () => {
+    assert.equal(validateMongoUri("mongodb://127.0.0.1:27017/astu"), "mongodb://127.0.0.1:27017/astu");
+    assert.equal(validateMongoUri("mongodb+srv://cluster.invalid/astu"), "mongodb+srv://cluster.invalid/astu");
+});
+
+test("MongoDB URI validation rejects missing, malformed, and placeholder values", () => {
+    for (const value of [undefined, "", "  ", "replace_me", "<MONGODB_URI>", "http://127.0.0.1/db", "mongodb://example.com/db"]) {
+        assert.throws(() => validateMongoUri(value), { name: "RuntimeConfigurationError" });
+    }
+});
+
+test("JWT secret validation rejects empty, short, placeholder, and clearly weak values", () => {
+    for (const value of [undefined, "", "short", "your_jwt_secret_value", "a".repeat(40), "password".repeat(6), "abcd".repeat(8)]) {
+        assert.throws(() => validateJwtSecret(value), { name: "RuntimeConfigurationError" });
+    }
+    const strongSecret = "F3c7bA1eD9f0A4c6B8d2E5a7C1f9D3b6";
+    assert.equal(validateJwtSecret(strongSecret), strongSecret);
+});
+
+test("CORS uses the known local development origin and requires explicit production origins", () => {
+    assert.deepEqual(resolveAllowedCorsOrigins({ NODE_ENV: "development" }), [DEFAULT_DEVELOPMENT_ORIGIN]);
+    assert.deepEqual(resolveAllowedCorsOrigins({ NODE_ENV: "production" }), []);
+    assert.deepEqual(resolveAllowedCorsOrigins({ NODE_ENV: "production", ASTU_CORS_ORIGINS: "https://portal.astu.edu.et" }), ["https://portal.astu.edu.et"]);
+    for (const value of ["*", "https://site.invalid/path", "https://user:pass@site.invalid", "ftp://site.invalid", "https://site.invalid/"]) {
+        assert.throws(() => resolveAllowedCorsOrigins({ ASTU_CORS_ORIGINS: value }), { name: "RuntimeConfigurationError" });
+    }
+});
+
+test("CORS callback rejects unknown and absent origins and reflects only exact allowed origins", () => {
+    const callback = createCorsOriginCallback(() => ({
+        NODE_ENV: "production",
+        ASTU_CORS_ORIGINS: "https://portal.astu.edu.et"
+    }));
+    const check = (origin) => new Promise((resolve, reject) => callback(origin, (error, allowed) => error ? reject(error) : resolve(allowed)));
+    return Promise.all([
+        check("https://portal.astu.edu.et").then((allowed) => assert.equal(allowed, "https://portal.astu.edu.et")),
+        check("https://attacker.invalid").then((allowed) => assert.equal(allowed, false)),
+        check(undefined).then((allowed) => assert.equal(allowed, false))
+    ]);
+});
+
+test("runtime validation returns only non-secret configuration and rejects weak JWT values", () => {
+    const validated = validateRuntimeEnvironment({
+        MONGODB_URI: "mongodb://127.0.0.1:27017/astu",
+        JWT_SECRET: "F3c7bA1eD9f0A4c6B8d2E5a7C1f9D3b6",
+        NODE_ENV: "production"
+    });
+    assert.deepEqual(validated, { allowedCorsOrigins: [] });
+    assert.equal(JSON.stringify(validated).includes("JWT"), false);
+});

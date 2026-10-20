@@ -1,0 +1,97 @@
+const DEFAULT_DEVELOPMENT_ORIGIN = "http://localhost:5173";
+const MIN_JWT_SECRET_BYTES = 32;
+
+const invalidConfiguration = (message) => {
+    const error = new Error(message);
+    error.name = "RuntimeConfigurationError";
+    return error;
+};
+
+const looksLikePlaceholder = (value) => /(?:<[^>]*>|\b(?:your|replace|change|insert)[_ -]?(?:mongodb|mongo|jwt|secret|uri|value|me)|\bplaceholder\b|\bchangeme\b|\bexample(?:\.com)?\b)/i.test(value);
+
+const repeatsShortPattern = (value) => {
+    for (let size = 1; size <= 4; size += 1) {
+        if (value.length % size === 0 && value === value.slice(0, size).repeat(value.length / size)) return true;
+    }
+    return false;
+};
+
+const validateMongoUri = (value) => {
+    if (typeof value !== "string" || value.trim() === "") {
+        throw invalidConfiguration("MONGODB_URI is required");
+    }
+    if (value.trim() !== value || !/^mongodb(?:\+srv)?:\/\//i.test(value) || looksLikePlaceholder(value)) {
+        throw invalidConfiguration("MONGODB_URI must contain a configured MongoDB connection URI");
+    }
+    const address = value.replace(/^mongodb(?:\+srv)?:\/\//i, "").split(/[/?#]/, 1)[0];
+    if (!address) throw invalidConfiguration("MONGODB_URI must contain a configured MongoDB connection URI");
+    return value;
+};
+
+const validateJwtSecret = (value) => {
+    if (typeof value !== "string" || value.trim() !== value || Buffer.byteLength(value, "utf8") < MIN_JWT_SECRET_BYTES) {
+        throw invalidConfiguration(`JWT_SECRET must be a configured random value of at least ${MIN_JWT_SECRET_BYTES} bytes`);
+    }
+    const normalized = value.toLowerCase();
+    const distinctCharacters = new Set(value).size;
+    if (looksLikePlaceholder(value) || /^(?:password|secret|jwtsecret|secretkey|testsecret|defaultsecret)/i.test(normalized) ||
+        repeatsShortPattern(value) || distinctCharacters < 8) {
+        throw invalidConfiguration("JWT_SECRET must be a configured random value of at least 32 bytes");
+    }
+    return value;
+};
+
+const resolveAllowedCorsOrigins = (environment = process.env) => {
+    const configured = environment.ASTU_CORS_ORIGINS;
+    if (configured === undefined) {
+        return environment.NODE_ENV === "production" ? [] : [DEFAULT_DEVELOPMENT_ORIGIN];
+    }
+    if (typeof configured !== "string") {
+        throw invalidConfiguration("ASTU_CORS_ORIGINS must be a comma-separated list of exact HTTP or HTTPS origins");
+    }
+    if (configured.trim() === "") return [];
+
+    const origins = configured.split(",").map((origin) => origin.trim());
+    if (origins.some((origin) => !origin || origin === "*")) {
+        throw invalidConfiguration("ASTU_CORS_ORIGINS must contain exact HTTP or HTTPS origins");
+    }
+    for (const origin of origins) {
+        let parsed;
+        try { parsed = new URL(origin); } catch (_) {
+            throw invalidConfiguration("ASTU_CORS_ORIGINS contains an invalid origin");
+        }
+        if (!/^https?:$/.test(parsed.protocol) || parsed.origin !== origin || parsed.username || parsed.password ||
+            parsed.pathname !== "/" || parsed.search || parsed.hash) {
+            throw invalidConfiguration("ASTU_CORS_ORIGINS must contain exact HTTP or HTTPS origins");
+        }
+    }
+    return [...new Set(origins)];
+};
+
+const createCorsOriginCallback = (environmentProvider = () => process.env) => (origin, callback) => {
+    if (typeof origin !== "string") return callback(null, false);
+    try {
+        const allowedOrigins = resolveAllowedCorsOrigins(environmentProvider());
+        return callback(null, allowedOrigins.includes(origin) ? origin : false);
+    } catch (_) {
+        return callback(null, false);
+    }
+};
+
+const validateRuntimeEnvironment = (environment = process.env) => {
+    validateMongoUri(environment.MONGODB_URI);
+    validateJwtSecret(environment.JWT_SECRET);
+    const allowedCorsOrigins = resolveAllowedCorsOrigins(environment);
+    return Object.freeze({ allowedCorsOrigins: Object.freeze(allowedCorsOrigins) });
+};
+
+module.exports = {
+    DEFAULT_DEVELOPMENT_ORIGIN,
+    MIN_JWT_SECRET_BYTES,
+    repeatsShortPattern,
+    validateMongoUri,
+    validateJwtSecret,
+    resolveAllowedCorsOrigins,
+    createCorsOriginCallback,
+    validateRuntimeEnvironment
+};

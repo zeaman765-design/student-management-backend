@@ -1,6 +1,17 @@
 node_modules/
 .env
+.env.*
+!.env.example
 uploads/
 large-test.jpg
 large-test.txt
 test.txt
+*.backup.js
+*.bak
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

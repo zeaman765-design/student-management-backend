@@ -1,8 +1,9 @@
 const express = require("express");
 
 const protect = require("../middleware/authMiddleware");
-const adminOnly = require("../middleware/adminMiddleware");
-const upload = require("../middleware/uploadMiddleware");
+const { requirePermission, auditSuccessfulMutation } = require("../middleware/permissionMiddleware");
+const { preparePrivateStaging, receiveSingleUpload } = require("../middleware/uploadMiddleware");
+const { uploadFile } = require("../controllers/fileController");
 
 const {
     getProfile,
@@ -15,18 +16,14 @@ const router = express.Router();
 
 router.get("/profile", protect, getProfile);
 
-router.get("/admin", protect, adminOnly, getAllUsers);
+router.get("/admin", protect, requirePermission("users:read"), getAllUsers);
 
-router.post("/upload", protect, upload.single("file"), (req, res) => {
-    res.json({
-        message: "File uploaded successfully",
-        file: req.file
-    });
-});
+router.post("/upload", protect, requirePermission("files:upload:manage"), preparePrivateStaging,
+    receiveSingleUpload, auditSuccessfulMutation("file.upload", "File")(uploadFile));
 
-router.delete("/:id", protect, adminOnly, deleteUser);
+router.delete("/:id", protect, requirePermission("users:delete"), auditSuccessfulMutation("user.delete", "User")(deleteUser));
 
-router.put("/:id/role", protect, adminOnly, updateUserRole);
+router.put("/:id/role", protect, requirePermission("users:legacy-role-label:update"), auditSuccessfulMutation("user.legacy-role-label.update", "User")(updateUserRole));
 
 
 

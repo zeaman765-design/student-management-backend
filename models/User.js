@@ -24,10 +24,23 @@ const userSchema = new mongoose.Schema(
             type: String,
             enum: ["user", "admin"],
             default: "user"
+        },
+        // Optional security metadata. Legacy role remains for API compatibility
+        // and is not a source of new permission grants.
+        disabledAt: {
+            type: Date,
+            default: undefined
+        },
+        authorizationVersion: {
+            type: Number,
+            min: 0,
+            default: undefined
         }
     },
     {
-        timestamps: true
+        timestamps: true,
+        // Indexes are verified explicitly before the HTTP listener starts.
+        autoIndex: false
     }
 );
 

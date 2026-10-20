@@ -1,16 +1,34 @@
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
+const { validateMongoUri } = require('./runtimeConfig');
 dotenv.config();
-const MONGO_URI = process.env.MONGODB_URI;
 
-const connectDB = async () => {
+const createConnectDB = ({
+    mongooseClient = mongoose,
+    uri = () => process.env.MONGODB_URI,
+    onConnected = () => console.log('MongoDB connected successfully')
+} = {}) => async () => {
+    const connectionUri = typeof uri === "function" ? uri() : uri;
     try {
-        await mongoose.connect(MONGO_URI);
-        console.log('MongoDB connected successfully');
-    } catch (error) {
-        console.error('MongoDB connection failed:', error.message);
-        process.exit(1); // Exit the process with failure
+        validateMongoUri(connectionUri);
+    } catch (_) {
+        const error = new Error("MONGODB_URI is not configured or invalid");
+        error.name = "MongoConnectionError";
+        throw error;
     }
+
+    try {
+        await mongooseClient.connect(connectionUri, { autoIndex: false });
+    } catch (cause) {
+        const error = new Error("MongoDB connection failed");
+        error.name = "MongoConnectionError";
+        error.cause = cause;
+        throw error;
+    }
+    onConnected();
 };
 
+const connectDB = createConnectDB();
+
 module.exports = connectDB;
+module.exports.createConnectDB = createConnectDB;

@@ -2,12 +2,15 @@ const express = require("express");
 
 const protect = require("../middleware/authMiddleware");
 
-const authlimiter = require("../middleware/rateLimiterMiddlware");
+const authlimiter = require("../middleware/ratelimiterMiddlware");
 
 const {
     register,
-    login
+    login,
+    logout
 } = require("../controllers/authControllers");
+
+const { getMyPermissions } = require("../controllers/permissionController");
 
 const router = express.Router();
 
@@ -15,10 +18,16 @@ router.post("/register", authlimiter, register);
 
 router.post("/login", authlimiter, login);
 
-router.post("/logout", protect, (req, res) => {
-    res.json({
-        message: "Logout successful"
-    });
-});
+router.get(
+    "/permissions",
+    (req, res, next) => {
+        res.set("Cache-Control", "no-store");
+        next();
+    },
+    protect,
+    getMyPermissions
+);
+
+router.post("/logout", protect, logout);
 
 module.exports = router;

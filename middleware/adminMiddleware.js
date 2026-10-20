@@ -1,11 +1,6 @@
 const adminOnly = (req, res, next) => {
-    if (req.user.role !== "admin") {
-        return res.status(403).json({
-            message: "Access denied. Admin only."
-        });
-    }
-
-    next();
+    // Kept as a compatibility export only. Legacy role labels are not grants.
+    return res.status(403).json({ message: "Legacy admin authorization is disabled" });
 };
 
 module.exports = adminOnly;
