@@ -63,7 +63,8 @@ const makeHarness = ({ body, existingStudent, sectionRecord } = {}) => {
             replace(Student, "findById", () => ({ session: async () => existingStudent })),
             replace(Class, "findById", (id) => ({ session: async () => ({ _id: id }) })),
             replace(Class, "acquireReferenceLock", async () => true),
-            replace(Section, "findById", () => ({ session: async () => sectionRecord }))
+            replace(Section, "findById", () => ({ session: async () => sectionRecord })),
+            replace(Section, "acquireReferenceLock", async () => true)
         );
     }
 

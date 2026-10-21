@@ -4,7 +4,8 @@ const router = express.Router();
 
 const {
     getAllSections,
-    createSection
+    createSection,
+    deleteSection
 } = require("../controllers/sectionController");
 
 const protect = require("../middleware/authMiddleware");
@@ -15,5 +16,8 @@ router.get("/", protect, requirePermission("sections:read"), getAllSections);
 
 // Create a section — administrators only
 router.post("/", protect, requirePermission("sections:create"), auditSuccessfulMutation("section.create", "Section")(createSection));
+
+// Delete a section — administrators only
+router.delete("/:id", protect, requirePermission("sections:delete"), auditSuccessfulMutation("section.delete", "Section")(deleteSection));
 
 module.exports = router;

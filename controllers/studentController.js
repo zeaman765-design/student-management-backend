@@ -189,6 +189,10 @@ if (year < 1 || year > 6) {
                     if (String(selectedSection.class) !== String(classId)) {
                         throw makeError(400, "The selected section does not belong to the selected class");
                     }
+                    // Acquire Section reference lock so deleteSection cannot race this assignment.
+                    if (!await Section.acquireReferenceLock(selectedSection._id, session)) {
+                        throw makeError(404, "Section not found");
+                    }
                 }
 
                 [newStudent] = await studentModel.create([{
@@ -310,6 +314,10 @@ const updateStudent = async (req, res, next) => {
                         }
                         if (!requestedClassId || String(selectedSection.class) !== String(requestedClassId)) {
                             throw makeError(400, "The selected section does not belong to the selected class");
+                        }
+                        // Acquire Section reference lock so deleteSection cannot race this assignment.
+                        if (!await Section.acquireReferenceLock(selectedSection._id, session)) {
+                            throw makeError(404, "Section not found");
                         }
                     }
 
