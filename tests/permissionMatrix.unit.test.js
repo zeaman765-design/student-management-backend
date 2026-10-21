@@ -103,6 +103,22 @@ test("the matrix defines users:roles:manage exactly once with canonical metadata
     }
 });
 
+test("the matrix defines classes:update exactly once with canonical metadata", () => {
+    const expected = {
+        key: "classes:update",
+        resource: "classes",
+        action: "update"
+    };
+    const matches = PERMISSIONS.filter((permission) => permission.key === expected.key);
+
+    assert.deepEqual(matches, [expected]);
+    assert.equal(ROLE_PERMISSION_KEYS.system_admin.includes(expected.key), true);
+    for (const roleKey of ["student", "lecturer", "academic_staff"]) {
+        assert.equal(ROLE_PERMISSION_KEYS[roleKey].includes(expected.key), false,
+            `${roleKey} must not receive ${expected.key}`);
+    }
+});
+
 test("authorization readiness passes with complete permission and mapping data", async () => {
     await ensureSecurityIndexesReady();
     const issues = await readiness.checkSecurityAuthorizationReadiness(readinessModels());

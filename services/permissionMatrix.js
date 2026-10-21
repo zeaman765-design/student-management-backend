@@ -4,7 +4,7 @@ const PERMISSIONS = [
     ["academic_years:create", "academic_years", "create"],
     ["academic_years:update", "academic_years", "update"],
     ["academic_years:delete", "academic_years", "delete"],
-    ["classes:read", "classes", "read"], ["classes:create", "classes", "create"], ["classes:delete", "classes", "delete"],
+    ["classes:read", "classes", "read"], ["classes:create", "classes", "create"], ["classes:update", "classes", "update"], ["classes:delete", "classes", "delete"],
     ["sections:read", "sections", "read"], ["sections:create", "sections", "create"],
     ["organizational_units:read", "organizational_units", "read"], ["organizational_units:create", "organizational_units", "create"],
     ["departments:read", "departments", "read"], ["departments:create", "departments", "create"],
