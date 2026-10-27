@@ -209,8 +209,212 @@ const deleteSection = async (req, res, next) => {
     }
 };
 
+const updateSection = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+
+        if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+            return res.status(400).json({
+                message: "Invalid section ID"
+            });
+        }
+
+        if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+            return res.status(400).json({
+                message: "Invalid request payload"
+            });
+        }
+
+        const allowedKeys = ["name", "capacity", "classId", "class"];
+        const bodyKeys = Object.keys(req.body);
+        const unexpectedKeys = bodyKeys.filter((k) => !allowedKeys.includes(k));
+        if (unexpectedKeys.length > 0) {
+            return res.status(400).json({
+                message: "Update payload contains unsupported fields"
+            });
+        }
+
+        const { name, capacity, classId, class: bodyClass } = req.body;
+        const targetClassInput = classId !== undefined ? classId : bodyClass;
+
+        if (name === undefined && capacity === undefined && targetClassInput === undefined) {
+            return res.status(400).json({
+                message: "Section name, capacity, or class ID is required"
+            });
+        }
+
+        const updates = {};
+        if (name !== undefined) {
+            if (typeof name !== "string" || !name.trim()) {
+                return res.status(400).json({
+                    message: "Section name is required"
+                });
+            }
+            updates.name = name.trim();
+        }
+
+        if (capacity !== undefined) {
+            if (!Number.isInteger(capacity) || capacity < 1) {
+                return res.status(400).json({
+                    message: "Capacity must be a positive integer"
+                });
+            }
+            updates.capacity = capacity;
+        }
+
+        if (targetClassInput !== undefined) {
+            if (typeof targetClassInput !== "string" || !/^[0-9a-fA-F]{24}$/.test(targetClassInput.trim())) {
+                return res.status(400).json({
+                    message: "Invalid class ID"
+                });
+            }
+            updates.class = targetClassInput.trim();
+        }
+
+        const updatedSection = await runAuditedTransaction({
+            connection: Section.db,
+            mutate: async (session) => {
+                let existingSection = await Section.findById(id).session(session);
+                if (!existingSection) {
+                    throw makeError(404, "Section not found");
+                }
+
+                const targetName = updates.name !== undefined ? updates.name : existingSection.name;
+                const targetCapacity = updates.capacity !== undefined ? updates.capacity : existingSection.capacity;
+                const targetClassId = updates.class !== undefined ? updates.class : String(existingSection.class);
+                const isClassChanging = updates.class !== undefined &&
+                    String(existingSection.class) !== String(updates.class);
+
+                if (isClassChanging) {
+                    const assignedStudent = await Student.findOne({ section: existingSection._id }).session(session);
+                    if (assignedStudent) {
+                        throw makeError(409, "Cannot move section to another class because students are still assigned to it");
+                    }
+
+                    const targetClass = await Class.findById(targetClassId).session(session);
+                    if (!targetClass) {
+                        throw makeError(404, "Class not found");
+                    }
+
+                    const classIdsToLock = [...new Set([String(existingSection.class), String(targetClassId)])].sort();
+                    for (const cId of classIdsToLock) {
+                        const classRecord = await Class.findById(cId).session(session);
+                        if (!classRecord) {
+                            throw makeError(404, "Class not found");
+                        }
+                        const locked = await Class.acquireReferenceLock(classRecord._id, session);
+                        if (!locked) {
+                            throw makeError(404, "Class not found");
+                        }
+                    }
+                }
+
+                const locked = await Section.acquireReferenceLock(existingSection._id, session);
+                if (!locked) {
+                    throw makeError(404, "Section not found");
+                }
+
+                existingSection = await Section.findById(id).session(session);
+                if (!existingSection) {
+                    throw makeError(404, "Section not found");
+                }
+
+                if (isClassChanging) {
+                    const assignedStudent = await Student.findOne({ section: existingSection._id }).session(session);
+                    if (assignedStudent) {
+                        throw makeError(409, "Cannot move section to another class because students are still assigned to it");
+                    }
+
+                    const targetClass = await Class.findById(targetClassId).session(session);
+                    if (!targetClass) {
+                        throw makeError(404, "Class not found");
+                    }
+                }
+
+                const duplicateSection = await Section.findOne({
+                    name: targetName,
+                    class: targetClassId,
+                    _id: { $ne: existingSection._id }
+                }).session(session);
+
+                if (duplicateSection) {
+                    throw makeError(409, "This section already exists in that class");
+                }
+
+                const savedSection = await Section.findByIdAndUpdate(
+                    existingSection._id,
+                    updates,
+                    { new: true, runValidators: true, session }
+                );
+
+                if (!savedSection) {
+                    throw makeError(404, "Section not found");
+                }
+
+                return savedSection;
+            },
+            auditEvent: (savedSection) => ({
+                actor: req.user._id,
+                action: "section.update",
+                targetType: "Section",
+                targetId: savedSection._id,
+                outcome: "success"
+            })
+        });
+        req.auditRecorded = true;
+
+        try {
+            const populatedSection = await Section.findById(updatedSection._id)
+                .populate("class", "name academicYear")
+                .populate("createdBy", "name");
+
+            if (populatedSection) {
+                return res.status(200).json(populatedSection);
+            }
+        } catch (responseError) {
+            console.error("Section was updated, but populated response could not be loaded:", responseError.message);
+        }
+
+        return res.status(200).json(updatedSection);
+    } catch (error) {
+        const outcome = getAuditedTransactionOutcome(error);
+        if (outcome === TRANSACTION_OUTCOMES.UNCERTAIN) {
+            return res.status(503).json({
+                message: "Section update outcome could not be confirmed. Check the record before retrying."
+            });
+        }
+        if (isTransactionUnsupported(error)) {
+            return res.status(503).json({
+                message: "Updating a section safely requires MongoDB transaction support (a replica set)."
+            });
+        }
+        if (isKnownUncommittedTransactionConflict(error)) {
+            return res.status(409).json({
+                message: "The section changed during update. Please retry the request."
+            });
+        }
+        if (error.statusCode === 404 || error.statusCode === 409) {
+            return res.status(error.statusCode).json({
+                message: error.message
+            });
+        }
+        if (error.name === "ValidationError" || error.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid section or class ID"
+            });
+        }
+        if (error.code === 11000) {
+            return res.status(409).json({
+                message: "This section already exists in that class"
+            });
+        }
+        return next(error);
+    }
+};
+
 module.exports = {
     getAllSections,
     createSection,
+    updateSection,
     deleteSection
 };

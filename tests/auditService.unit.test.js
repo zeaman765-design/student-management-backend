@@ -192,6 +192,20 @@ test("publication audit actions accept only their narrow action and outcome comb
     assert.equal(written.length, 3, "Rejected publication events must not be persisted");
 });
 
+test("section.update is an approved action and can be persisted", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const actor = new mongoose.Types.ObjectId();
+    let written = 0;
+    const Model = { create: async (documents) => { written += 1; return documents; } };
+
+    const created = await createAuditEvent({
+        actor, action: "section.update", targetType: "Section", targetId, outcome: "success"
+    }, { Model });
+    assert.equal(created.action, "section.update");
+    assert.equal(created.targetId, targetId.toHexString());
+    assert.equal(written, 1);
+});
+
 test("section.delete is an approved action and can be persisted", async () => {
     const targetId = new mongoose.Types.ObjectId();
     const actor = new mongoose.Types.ObjectId();

@@ -10,7 +10,7 @@ const SAFE_ACTIONS = new Set([
     "role.grant", "role.revoke", "account.disable", "account.enable",
     "student.create", "student.update", "student.delete", "user.delete", "user.legacy-role-label.update",
     "academic-year.create", "academic-year.update", "academic-year.delete",
-    "class.create", "class.update", "class.delete", "section.create", "section.delete", "organizational-unit.create", "department.create", "program.create",
+    "class.create", "class.update", "class.delete", "section.create", "section.update", "section.delete", "organizational-unit.create", "department.create", "program.create",
     "file.upload", "file.publish.start", "file.publish.complete", "file.publish.failure"
 ]);
 const PUBLICATION_ACTION_OUTCOMES = new Map([
