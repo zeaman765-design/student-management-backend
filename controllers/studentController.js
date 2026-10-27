@@ -162,48 +162,48 @@ const createStudent = async (req, res, next) => {
             });
         }
 
-     if (age < 15 || age > 100) {
-    return res.status(400).json({
-        message: "Age must be between 15 and 100"
-    });
-}
+        if (age < 15 || age > 100) {
+            return res.status(400).json({
+                message: "Age must be between 15 and 100"
+            });
+        }
 
-if (year < 1 || year > 6) {
-    return res.status(400).json({
-        message: "Year must be between 1 and 6"
-    });
-}
+        if (year < 1 || year > 6) {
+            return res.status(400).json({
+                message: "Year must be between 1 and 6"
+            });
+        }
 
         let newStudent;
         if (classId) {
             newStudent = await runAuditedTransaction({
                 connection: studentModel.db,
                 mutate: async (session) => {
-                await acquireClassLocks([classId], session, classId);
+                    await acquireClassLocks([classId], session, classId);
 
-                if (sectionId) {
-                    const selectedSection = await Section.findById(sectionId).session(session);
-                    if (!selectedSection) {
-                        throw makeError(404, "Section not found");
+                    if (sectionId) {
+                        const selectedSection = await Section.findById(sectionId).session(session);
+                        if (!selectedSection) {
+                            throw makeError(404, "Section not found");
+                        }
+                        if (String(selectedSection.class) !== String(classId)) {
+                            throw makeError(400, "The selected section does not belong to the selected class");
+                        }
+                        // Acquire Section reference lock so deleteSection cannot race this assignment.
+                        if (!await Section.acquireReferenceLock(selectedSection._id, session)) {
+                            throw makeError(404, "Section not found");
+                        }
                     }
-                    if (String(selectedSection.class) !== String(classId)) {
-                        throw makeError(400, "The selected section does not belong to the selected class");
-                    }
-                    // Acquire Section reference lock so deleteSection cannot race this assignment.
-                    if (!await Section.acquireReferenceLock(selectedSection._id, session)) {
-                        throw makeError(404, "Section not found");
-                    }
-                }
 
-                [newStudent] = await studentModel.create([{
-                    name,
-                    age,
-                    department,
-                    year,
-                    class: classId,
-                    section: sectionId || null
-                }], { session });
-                return newStudent;
+                    [newStudent] = await studentModel.create([{
+                        name,
+                        age,
+                        department,
+                        year,
+                        class: classId,
+                        section: sectionId || null
+                    }], { session });
+                    return newStudent;
                 },
                 auditEvent: (createdStudent) => ({
                     actor: req.user._id,
@@ -266,28 +266,61 @@ if (year < 1 || year > 6) {
             });
         }
 
-       return next(error);
+        return next(error);
     }
 };
 
 const updateStudent = async (req, res, next) => {
+    let classAssignment;
+    let sectionAssignment;
     try {
         const studentId = req.params.id;
-        const classAssignment = getClassAssignmentUpdate(req.body);
-        const sectionAssignment = getSectionAssignmentUpdate(req.body);
+        if (!/^[0-9a-fA-F]{24}$/.test(studentId)) {
+            return res.status(400).json({
+                message: "Invalid student ID"
+            });
+        }
+
+        classAssignment = getClassAssignmentUpdate(req.body);
+        sectionAssignment = getSectionAssignmentUpdate(req.body);
         if (classAssignment.unsupported || sectionAssignment.unsupported) {
             return res.status(400).json({
                 message: "Only direct, $set, or $unset class and section assignments are supported"
             });
         }
+
+        if (classAssignment.present && classAssignment.value !== null && classAssignment.value !== undefined) {
+            const classVal = classAssignment.value;
+            const isValidClassId = (typeof classVal === "string" && /^[0-9a-fA-F]{24}$/.test(classVal.trim())) ||
+                (classVal && typeof classVal === "object" && typeof classVal.toString === "function" && /^[0-9a-fA-F]{24}$/.test(classVal.toString()));
+            if (!isValidClassId) {
+                return res.status(400).json({
+                    message: "Invalid class ID"
+                });
+            }
+        }
+
+        if (sectionAssignment.present && sectionAssignment.value !== null && sectionAssignment.value !== undefined) {
+            const sectionVal = sectionAssignment.value;
+            const isValidSectionId = (typeof sectionVal === "string" && /^[0-9a-fA-F]{24}$/.test(sectionVal.trim())) ||
+                (sectionVal && typeof sectionVal === "object" && typeof sectionVal.toString === "function" && /^[0-9a-fA-F]{24}$/.test(sectionVal.toString()));
+            if (!isValidSectionId) {
+                return res.status(400).json({
+                    message: "Invalid section ID"
+                });
+            }
+        }
+
         const studentUpdate = buildStudentUpdate(req.body);
         if (Object.keys(studentUpdate).length === 0) {
             return res.status(400).json({
                 message: "No supported student fields to update"
             });
         }
+
+        let updatedStudent;
         if (classAssignment.present || sectionAssignment.present) {
-            const updatedStudent = await runAuditedTransaction({
+            updatedStudent = await runAuditedTransaction({
                 connection: studentModel.db,
                 mutate: async (session) => {
                     const existingStudent = await studentModel.findById(studentId).session(session);
@@ -340,36 +373,49 @@ const updateStudent = async (req, res, next) => {
                 })
             });
             req.auditRecorded = true;
-            return res.status(200).json(updatedStudent);
+        } else {
+            updatedStudent = await runAuditedTransaction({
+                connection: studentModel.db,
+                mutate: async (session) => {
+                    const savedStudent = await studentModel.findByIdAndUpdate(
+                        studentId,
+                        studentUpdate,
+                        { new: true, runValidators: true, session }
+                    );
+                    if (!savedStudent) {
+                        throw makeError(404, "Student not found");
+                    }
+                    return savedStudent;
+                },
+                auditEvent: (savedStudent) => ({
+                    actor: req.user._id,
+                    action: "student.update",
+                    targetType: "Student",
+                    targetId: savedStudent._id,
+                    outcome: "success"
+                })
+            });
+            req.auditRecorded = true;
         }
 
-        const updatedStudent = await runAuditedTransaction({
-            connection: studentModel.db,
-            mutate: async (session) => {
-                const savedStudent = await studentModel.findByIdAndUpdate(
-                    studentId,
-                    studentUpdate,
-                    { new: true, runValidators: true, session }
-                );
-                if (!savedStudent) {
-                    throw makeError(404, "Student not found");
+        try {
+            const query = studentModel.findById(updatedStudent._id);
+            if (query && typeof query.populate === "function") {
+                const populatedStudent = await query
+                    .populate("class", "name")
+                    .populate("section", "name capacity");
+                if (populatedStudent) {
+                    return res.status(200).json(populatedStudent);
                 }
-                return savedStudent;
-            },
-            auditEvent: (savedStudent) => ({
-                actor: req.user._id,
-                action: "student.update",
-                targetType: "Student",
-                targetId: savedStudent._id,
-                outcome: "success"
-            })
-        });
-        req.auditRecorded = true;
+            }
+        } catch (_) {
+            // Populate fallback: return the updated student document directly
+        }
 
         return res.status(200).json(updatedStudent);
     } catch (error) {
         if (isTransactionUnsupported(error) || isTransactionConflict(error)) {
-            const action = classAssignment.present || sectionAssignment.present
+            const action = classAssignment?.present || sectionAssignment?.present
                 ? "saving the student's class assignment"
                 : "updating the student record";
             return forwardTransactionError(error, next, action);
@@ -383,6 +429,11 @@ const updateStudent = async (req, res, next) => {
         if (error.name === "ValidationError") {
             return res.status(400).json({
                 message: getValidationErrorMessage(error)
+            });
+        }
+        if (error.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid request data"
             });
         }
 
