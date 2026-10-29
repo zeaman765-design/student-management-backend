@@ -79,6 +79,9 @@ const makeHarness = ({
             }
             return { session: async () => existingStudent };
         }),
+        replace(Student, "countDocuments", () => ({
+            session: async () => 0
+        })),
         replace(Student, "findByIdAndUpdate", async (id, update, options) => {
             events.push("update");
             if (updateError) throw updateError;

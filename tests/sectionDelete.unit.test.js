@@ -506,6 +506,7 @@ test("createStudent acquires Section reference lock when assigning a section", a
             events.push("student-create");
             return [{ _id: new mongoose.Types.ObjectId(), ...docs[0] }];
         }),
+        replace(Student, "countDocuments", () => ({ session: async () => 0 })),
         replace(AuditLog, "create", async (docs) => docs)
     ];
 
@@ -564,6 +565,7 @@ test("updateStudent acquires Section reference lock when reassigning to a new se
             events.push("student-update");
             return { _id: studentId, name: "Updated" };
         }),
+        replace(Student, "countDocuments", () => ({ session: async () => 0 })),
         replace(AuditLog, "create", async (docs) => docs)
     ];
 

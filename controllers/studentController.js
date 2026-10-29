@@ -93,6 +93,16 @@ const getReferenceAssignmentUpdate = (update, field) => {
 const getClassAssignmentUpdate = (update) => getReferenceAssignmentUpdate(update, "class");
 const getSectionAssignmentUpdate = (update) => getReferenceAssignmentUpdate(update, "section");
 
+const DEFAULT_SECTION_CAPACITY = 40;
+
+const getEffectiveSectionCapacity = (section) => {
+    const capacity = section?.capacity;
+    if (typeof capacity === "number" && Number.isInteger(capacity) && capacity >= 1) {
+        return capacity;
+    }
+    return DEFAULT_SECTION_CAPACITY;
+};
+
 // Ordinary student updates may only touch API-editable fields. Identity-link
 // metadata (studentNumber, linkedUser, identityVerifiedAt, identityVerifiedBy)
 // is managed by dedicated verification flows and is never writable here.
@@ -193,6 +203,12 @@ const createStudent = async (req, res, next) => {
                         if (!await Section.acquireReferenceLock(selectedSection._id, session)) {
                             throw makeError(404, "Section not found");
                         }
+
+                        const effectiveCapacity = getEffectiveSectionCapacity(selectedSection);
+                        const enrolledCount = await studentModel.countDocuments({ section: selectedSection._id }).session(session);
+                        if (enrolledCount >= effectiveCapacity) {
+                            throw makeError(409, `The selected section has reached its maximum capacity of ${effectiveCapacity}`);
+                        }
                     }
 
                     [newStudent] = await studentModel.create([{
@@ -257,7 +273,7 @@ const createStudent = async (req, res, next) => {
         if (isTransactionUnsupported(error) || isTransactionConflict(error)) {
             return forwardTransactionError(error, next, "Saving a student's class assignment");
         }
-        if (error.statusCode === 404 || error.statusCode === 400) {
+        if (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409) {
             return res.status(error.statusCode).json({ message: error.message });
         }
         if (error.name === "ValidationError") {
@@ -352,6 +368,16 @@ const updateStudent = async (req, res, next) => {
                         if (!await Section.acquireReferenceLock(selectedSection._id, session)) {
                             throw makeError(404, "Section not found");
                         }
+
+                        const isChangingSection = !existingStudent.section ||
+                            String(existingStudent.section) !== String(selectedSection._id);
+                        if (isChangingSection) {
+                            const effectiveCapacity = getEffectiveSectionCapacity(selectedSection);
+                            const enrolledCount = await studentModel.countDocuments({ section: selectedSection._id }).session(session);
+                            if (enrolledCount >= effectiveCapacity) {
+                                throw makeError(409, `The selected section has reached its maximum capacity of ${effectiveCapacity}`);
+                            }
+                        }
                     }
 
                     const savedStudent = await studentModel.findByIdAndUpdate(
@@ -420,11 +446,8 @@ const updateStudent = async (req, res, next) => {
                 : "updating the student record";
             return forwardTransactionError(error, next, action);
         }
-        if (error.statusCode === 404) {
-            return res.status(404).json({ message: error.message });
-        }
-        if (error.statusCode === 400) {
-            return res.status(400).json({ message: error.message });
+        if (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409) {
+            return res.status(error.statusCode).json({ message: error.message });
         }
         if (error.name === "ValidationError") {
             return res.status(400).json({
@@ -498,5 +521,6 @@ module.exports = {
     getStudentById,
     createStudent,
     updateStudent,
-    deleteStudent
+    deleteStudent,
+    getEffectiveSectionCapacity
 };   
