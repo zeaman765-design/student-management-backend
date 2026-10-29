@@ -103,6 +103,22 @@ const getEffectiveSectionCapacity = (section) => {
     return DEFAULT_SECTION_CAPACITY;
 };
 
+const isDuplicateKeyError = (error) => Boolean(
+    error && (error.code === 11000 || error.codeName === "DuplicateKey")
+);
+
+const getDuplicateStudentErrorMessage = (error) => {
+    const keyPattern = error?.keyPattern || {};
+    const message = error?.message || "";
+    if (keyPattern.studentNumber || /studentNumber/i.test(message)) {
+        return "A student with this student number already exists";
+    }
+    if (keyPattern.linkedUser || /linkedUser|student_linked_user_unique/i.test(message)) {
+        return "A student is already linked to this user account";
+    }
+    return "A student with this identifier already exists";
+};
+
 // Ordinary student updates may only touch API-editable fields. Identity-link
 // metadata (studentNumber, linkedUser, identityVerifiedAt, identityVerifiedBy)
 // is managed by dedicated verification flows and is never writable here.
@@ -275,6 +291,11 @@ const createStudent = async (req, res, next) => {
         }
         if (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409) {
             return res.status(error.statusCode).json({ message: error.message });
+        }
+        if (isDuplicateKeyError(error)) {
+            return res.status(409).json({
+                message: getDuplicateStudentErrorMessage(error)
+            });
         }
         if (error.name === "ValidationError") {
             return res.status(400).json({
@@ -449,6 +470,11 @@ const updateStudent = async (req, res, next) => {
         if (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409) {
             return res.status(error.statusCode).json({ message: error.message });
         }
+        if (isDuplicateKeyError(error)) {
+            return res.status(409).json({
+                message: getDuplicateStudentErrorMessage(error)
+            });
+        }
         if (error.name === "ValidationError") {
             return res.status(400).json({
                 message: getValidationErrorMessage(error)
@@ -522,5 +548,7 @@ module.exports = {
     createStudent,
     updateStudent,
     deleteStudent,
-    getEffectiveSectionCapacity
+    getEffectiveSectionCapacity,
+    isDuplicateKeyError,
+    getDuplicateStudentErrorMessage
 };   
