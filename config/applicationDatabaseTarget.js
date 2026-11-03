@@ -7,7 +7,7 @@ const {
 } = require("../scripts/ensureFileIndexes");
 const { validateMongoUri } = require("./runtimeConfig");
 
-const APPROVED_APPLICATION_DATABASES = Object.freeze(["express", "astu_dev"]);
+const APPROVED_APPLICATION_DATABASES = Object.freeze(["express", "astu_dev", "express_pilot"]);
 const FORBIDDEN_APPLICATION_DATABASES = Object.freeze(["astu_batch1_test"]);
 
 class ApplicationDatabaseTargetError extends Error {
@@ -27,7 +27,7 @@ const assertApprovedApplicationDatabase = (databaseName) => {
     if (databaseName === "astu_batch1_test") {
         throw new ApplicationDatabaseTargetError(
             "FORBIDDEN_TARGET",
-            "The confirmed application database must be express or astu_dev (refusing to use astu_batch1_test as an application target)."
+            "The confirmed application database must be express, astu_dev, or express_pilot (refusing to use astu_batch1_test as an application target)."
         );
     }
     if (!isApprovedApplicationDatabase(databaseName)) {

@@ -11,14 +11,15 @@ const {
     validateApplicationDatabaseTarget
 } = require("../config/applicationDatabaseTarget");
 
-test("APPROVED_APPLICATION_DATABASES contains express and astu_dev only", () => {
-    assert.deepEqual([...APPROVED_APPLICATION_DATABASES], ["express", "astu_dev"]);
+test("APPROVED_APPLICATION_DATABASES contains express, astu_dev, and express_pilot", () => {
+    assert.deepEqual([...APPROVED_APPLICATION_DATABASES], ["express", "astu_dev", "express_pilot"]);
     assert.deepEqual([...FORBIDDEN_APPLICATION_DATABASES], ["astu_batch1_test"]);
 });
 
 test("isApprovedApplicationDatabase validates targets correctly", () => {
     assert.equal(isApprovedApplicationDatabase("express"), true);
     assert.equal(isApprovedApplicationDatabase("astu_dev"), true);
+    assert.equal(isApprovedApplicationDatabase("express_pilot"), true);
     assert.equal(isApprovedApplicationDatabase("astu_batch1_test"), false);
     assert.equal(isApprovedApplicationDatabase("random_db"), false);
     assert.equal(isApprovedApplicationDatabase(""), false);
@@ -26,9 +27,10 @@ test("isApprovedApplicationDatabase validates targets correctly", () => {
     assert.equal(isApprovedApplicationDatabase(undefined), false);
 });
 
-test("assertApprovedApplicationDatabase permits express and astu_dev", () => {
+test("assertApprovedApplicationDatabase permits express, astu_dev, and express_pilot", () => {
     assert.doesNotThrow(() => assertApprovedApplicationDatabase("express"));
     assert.doesNotThrow(() => assertApprovedApplicationDatabase("astu_dev"));
+    assert.doesNotThrow(() => assertApprovedApplicationDatabase("express_pilot"));
 });
 
 test("assertApprovedApplicationDatabase explicitly rejects astu_batch1_test with FORBIDDEN_TARGET", () => {
@@ -49,7 +51,7 @@ test("assertApprovedApplicationDatabase rejects unapproved targets with UNAPPROV
     );
 });
 
-test("validateApplicationDatabaseTarget accepts valid express and astu_dev targets", () => {
+test("validateApplicationDatabaseTarget accepts valid express, astu_dev, and express_pilot targets", () => {
     const validExpressArgs = [
         "--database", "express",
         "--confirm-database", "express",
@@ -71,6 +73,17 @@ test("validateApplicationDatabaseTarget accepts valid express and astu_dev targe
     const devTarget = validateApplicationDatabaseTarget(validDevArgs, validDevUri);
     assert.equal(devTarget.databaseName, "astu_dev");
     assert.equal(devTarget.clusterHost, "mongo.test.invalid");
+
+    const validPilotArgs = [
+        "--database", "express_pilot",
+        "--confirm-database", "express_pilot",
+        "--cluster-host", "mongo.test.invalid",
+        "--confirm-cluster-host", "mongo.test.invalid"
+    ];
+    const validPilotUri = "mongodb+srv://user:pass@mongo.test.invalid/express_pilot";
+    const pilotTarget = validateApplicationDatabaseTarget(validPilotArgs, validPilotUri);
+    assert.equal(pilotTarget.databaseName, "express_pilot");
+    assert.equal(pilotTarget.clusterHost, "mongo.test.invalid");
 });
 
 test("validateApplicationDatabaseTarget rejects astu_batch1_test as application target", () => {

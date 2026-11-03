@@ -102,7 +102,7 @@ const runSetup = async (args = process.argv.slice(2)) => {
     let verified = false;
     try {
         await connection.openUri(validatedTarget.uri, { autoIndex: false, autoCreate: false });
-        if (connection.name !== "express" || connection.db?.databaseName !== "express") {
+        if (connection.name !== validatedTarget.databaseName || connection.db?.databaseName !== validatedTarget.databaseName) {
             fail("The connected database does not match the confirmed application database.");
         }
 

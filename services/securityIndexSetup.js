@@ -6,6 +6,9 @@ const {
     parseConfiguredMongoTarget,
     normalizeConfirmedHost
 } = require("../scripts/ensureFileIndexes");
+const {
+    assertApprovedApplicationDatabase
+} = require("../config/applicationDatabaseTarget");
 
 const MODEL_MODULES = Object.freeze([
     Object.freeze({ modelName: "Student", collectionName: "students", modulePath: "../models/student" }),
@@ -470,8 +473,18 @@ const validateTestSetupTarget = (args, suppliedUri) => {
 };
 
 const validateApplicationSetupTarget = (args, suppliedUri) => {
-    const expectedDatabaseName = "express";
-    const target = confirmedTarget(args, expectedDatabaseName);
+    let target;
+    try {
+        target = parseConfirmedTarget(args);
+    } catch (_) {
+        fail("Matching database and cluster-host confirmation arguments are required.");
+    }
+    try {
+        assertApprovedApplicationDatabase(target.databaseName);
+    } catch (_) {
+        fail("The confirmed database does not match the approved setup target.");
+    }
+    const expectedDatabaseName = target.databaseName;
     const uri = process.env.MONGODB_URI;
     if (typeof uri !== "string" || !uri || typeof suppliedUri !== "string" || suppliedUri !== uri) {
         fail("The configured application MongoDB target could not be validated.");

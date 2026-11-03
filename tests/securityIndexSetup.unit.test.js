@@ -136,7 +136,7 @@ test("approved definitions exactly cover the imported schemas once", () => {
     );
 });
 
-test("application target requires matching express or astu_dev and host confirmations", () => {
+test("application target requires matching express, astu_dev, or express_pilot and host confirmations", () => {
     const result = applicationSetup.validateApplicationTarget(APP_ARGS, APP_URI);
     assert.equal(result.databaseName, "express");
     assert.equal(result.clusterHost, APP_HOST);
@@ -154,12 +154,30 @@ test("application target requires matching express or astu_dev and host confirma
     assert.equal(devResult.clusterHost, APP_HOST);
     assert.equal(devResult.uri, devUri);
 
+    const pilotUri = `mongodb+srv://fixture-user:fixture-secret@${APP_HOST}/express_pilot?retryWrites=true`;
+    const pilotArgs = [
+        "--database", "express_pilot",
+        "--confirm-database", "express_pilot",
+        "--cluster-host", APP_HOST,
+        "--confirm-cluster-host", APP_HOST
+    ];
+    const pilotResult = applicationSetup.validateApplicationTarget(pilotArgs, pilotUri);
+    assert.equal(pilotResult.databaseName, "express_pilot");
+    assert.equal(pilotResult.clusterHost, APP_HOST);
+    assert.equal(pilotResult.uri, pilotUri);
+
     assert.throws(() => applicationSetup.validateApplicationTarget([
         "--database", "astu_batch1_test",
         "--confirm-database", "astu_batch1_test",
         "--cluster-host", APP_HOST,
         "--confirm-cluster-host", APP_HOST
     ], APP_URI), /express/);
+    assert.throws(() => applicationSetup.validateApplicationTarget([
+        "--database", "unapproved_db",
+        "--confirm-database", "unapproved_db",
+        "--cluster-host", APP_HOST,
+        "--confirm-cluster-host", APP_HOST
+    ], `mongodb+srv://fixture-user:fixture-secret@${APP_HOST}/unapproved_db?retryWrites=true`));
     assert.throws(() => applicationSetup.validateApplicationTarget([
         ...APP_ARGS.slice(0, 5), "other.fixture.mongodb.net", ...APP_ARGS.slice(6)
     ], APP_URI));
@@ -291,5 +309,45 @@ test("there is no unguarded mutating export and unapproved callers cannot reach 
         assert.equal(wrongDatabaseFixture.events.some(({ type }) => type === "createIndex"), false,
             "a connected database-name mismatch must fail before index creation");
         assert.equal(wrongDatabaseFixture.events.at(-1).type, "close");
+    });
+});
+
+test("runApplicationSecurityIndexSetup accepts express_pilot and rejects unapproved databases", async () => {
+    const pilotFixture = makeConnectionStub();
+    const PILOT_HOST = APP_HOST;
+    const PILOT_URI = `mongodb+srv://fixture-user:fixture-secret@${PILOT_HOST}/express_pilot?retryWrites=true`;
+    const PILOT_ARGS = [
+        "--database", "express_pilot",
+        "--confirm-database", "express_pilot",
+        "--cluster-host", PILOT_HOST,
+        "--confirm-cluster-host", PILOT_HOST
+    ];
+
+    await withRunnerDependencies(pilotFixture.connection, async (getConnectCalls) => {
+        process.env.MONGODB_URI = PILOT_URI;
+        const created = await setup.runApplicationSecurityIndexSetup(PILOT_ARGS, PILOT_URI);
+        assert.equal(created.length, 17);
+        assert.equal(getConnectCalls(), 1);
+        assert.deepEqual(pilotFixture.events.find(({ type }) => type === "openUri").options,
+            { autoIndex: false, autoCreate: false });
+        assert.equal(pilotFixture.events.at(-1).type, "close");
+    });
+
+    const unapprovedFixture = makeConnectionStub();
+    const UNAPPROVED_URI = `mongodb+srv://fixture-user:fixture-secret@${PILOT_HOST}/unapproved_db?retryWrites=true`;
+    const UNAPPROVED_ARGS = [
+        "--database", "unapproved_db",
+        "--confirm-database", "unapproved_db",
+        "--cluster-host", PILOT_HOST,
+        "--confirm-cluster-host", PILOT_HOST
+    ];
+    await withRunnerDependencies(unapprovedFixture.connection, async (getConnectCalls) => {
+        process.env.MONGODB_URI = UNAPPROVED_URI;
+        await assert.rejects(
+            setup.runApplicationSecurityIndexSetup(UNAPPROVED_ARGS, UNAPPROVED_URI),
+            setup.SecurityIndexSetupError
+        );
+        assert.equal(getConnectCalls(), 0);
+        assert.equal(unapprovedFixture.events.some(({ type }) => type === "createIndex"), false);
     });
 });

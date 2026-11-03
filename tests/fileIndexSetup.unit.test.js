@@ -303,7 +303,32 @@ test("file index target validation enforces approved application databases and r
     });
     assert.deepEqual(devResult, ["file_storage_key_unique", "file_owner_created_lookup"]);
 
-    // 3. Explicit rejection of astu_batch1_test
+    // 3. Valid express_pilot target
+    const pilotArgs = [
+        "--database", "express_pilot", "--confirm-database", "express_pilot",
+        "--cluster-host", "cluster.example.test", "--confirm-cluster-host", "cluster.example.test"
+    ];
+    assert.deepEqual(parseConfirmedTarget(pilotArgs), {
+        databaseName: "express_pilot", clusterHost: "cluster.example.test"
+    });
+    const pilotFixture = {
+        schema: File.schema,
+        db: { readyState: 1, name: "express_pilot" },
+        collection: {
+            indexes: async () => exactExistingIndexes(),
+            find: () => ({ async *[Symbol.asyncIterator]() { } }),
+            createIndex: async () => { }
+        }
+    };
+    const pilotResult = await ensureFileIndexes({
+        FileModel: pilotFixture,
+        confirmedDatabaseName: "express_pilot",
+        confirmedClusterHost: "cluster.example.test",
+        configuredMongoUri: "mongodb+srv://cluster.example.test/express_pilot?retryWrites=true"
+    });
+    assert.deepEqual(pilotResult, ["file_storage_key_unique", "file_owner_created_lookup"]);
+
+    // 4. Explicit rejection of astu_batch1_test
     await assert.rejects(
         ensureFileIndexes({
             FileModel: expressFixture.model,
@@ -313,12 +338,12 @@ test("file index target validation enforces approved application databases and r
         }),
         (err) => {
             assert.equal(err.name, "FileIndexSetupError");
-            assert.match(err.message, /express or astu_dev/);
+            assert.match(err.message, /express, astu_dev, or express_pilot/);
             return true;
         }
     );
 
-    // 4. Rejection of arbitrary database names
+    // 5. Rejection of arbitrary database names
     await assert.rejects(
         ensureFileIndexes({
             FileModel: expressFixture.model,
@@ -328,7 +353,7 @@ test("file index target validation enforces approved application databases and r
         }),
         (err) => {
             assert.equal(err.name, "FileIndexSetupError");
-            assert.match(err.message, /express, astu_dev/);
+            assert.match(err.message, /express, astu_dev, express_pilot/);
             return true;
         }
     );
