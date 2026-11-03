@@ -53,7 +53,7 @@ const withFixture = async (options = {}, callback) => {
     const bytes = Buffer.from("private staged fixture bytes");
     const record = {
         _id: fileId,
-        owner: new mongoose.Types.ObjectId(),
+        owner: options.owner || actorId,
         storageKey,
         displayFilename: "lecture.pdf",
         contentType: "application/pdf",
@@ -117,7 +117,16 @@ const withFixture = async (options = {}, callback) => {
         platform: "linux",
         uuid: options.uuid || (() => "3b241101-e2bb-4255-8caf-4136c566a962"),
         now: () => new Date("2026-10-16T10:00:00.000Z"),
-        authorizeActor: async (context) => context?.authorized === true,
+        authorizeActor: options.authorizeActor || (async (context, fileRecord) => {
+            if (!context || context.authorized !== true) return false;
+            if (fileRecord && fileRecord.owner && String(fileRecord.owner) === String(context.userId)) {
+                return true;
+            }
+            if (context.isPrivileged === true) {
+                return true;
+            }
+            return false;
+        }),
         logger: (message) => logs.push(message)
     });
 
@@ -313,7 +322,13 @@ test("stale or mismatched attempts cannot complete another publication", async (
             ensurePrivateStorage: async ({ config }) => assertExpectedLayout(config),
             filesystem, platform: "linux", uuid: () => "3b241101-e2bb-4255-8caf-4136c566a962",
             now: () => new Date("2026-10-16T10:00:00.000Z"),
-            authorizeActor: async (context) => context?.authorized === true,
+            authorizeActor: async (context, fileRecord) => {
+                if (!context || context.authorized !== true) return false;
+                if (fileRecord && fileRecord.owner && String(fileRecord.owner) === String(context.userId)) {
+                    return true;
+                }
+                return false;
+            },
             logger: (message) => fixture.logs.push(message)
         });
         await assert.rejects(service.publishFile(fixture.fileId, fixture.actorContext),
@@ -391,4 +406,135 @@ test("storage layout verification fails closed for unverified Windows ACLs and r
         platform: "linux"
     });
     assert.equal(privateLayout.deviceId, 7);
+});
+
+test("file owner can publish when authorized", async () => {
+    await withFixture({}, async (fixture) => {
+        assert.equal(String(fixture.record.owner), String(fixture.actorContext.userId));
+        const result = await fixture.service.publishFile(fixture.fileId, fixture.actorContext);
+        assert.deepEqual(result, { fileId: String(fixture.fileId), status: "published" });
+        assert.equal(fixture.records.get(String(fixture.fileId)).status, "published");
+        assert.deepEqual(fixture.auditEvents.map((e) => e.action), [
+            "file.publish.start",
+            "file.publish.complete"
+        ]);
+    });
+});
+
+test("a different user cannot publish another user's file", async () => {
+    await withFixture({}, async (fixture) => {
+        const differentUserContext = {
+            userId: new mongoose.Types.ObjectId(),
+            authorized: true
+        };
+        assert.notEqual(String(fixture.record.owner), String(differentUserContext.userId));
+        await assert.rejects(
+            fixture.service.publishFile(fixture.fileId, differentUserContext),
+            (error) => {
+                assert.ok(error instanceof FilePublicationError);
+                assert.equal(error.code, "AUTHORIZED_ACTOR_REQUIRED");
+                assert.equal(error.statusCode, 403);
+                return true;
+            }
+        );
+        assert.equal(fixture.updates.length, 0);
+        assert.equal(fixture.auditEvents.length, 0);
+        assert.equal(fixture.records.get(String(fixture.fileId)).status, "staged");
+    });
+});
+
+test("a privileged administrative actor can publish a file across owners", async () => {
+    await withFixture({}, async (fixture) => {
+        const privilegedAdminContext = {
+            userId: new mongoose.Types.ObjectId(),
+            authorized: true,
+            isPrivileged: true
+        };
+        assert.notEqual(String(fixture.record.owner), String(privilegedAdminContext.userId));
+        const result = await fixture.service.publishFile(fixture.fileId, privilegedAdminContext);
+        assert.deepEqual(result, { fileId: String(fixture.fileId), status: "published" });
+        assert.equal(fixture.records.get(String(fixture.fileId)).status, "published");
+        assert.deepEqual(fixture.auditEvents.map((e) => String(e.actor)), [
+            String(privilegedAdminContext.userId),
+            String(privilegedAdminContext.userId)
+        ]);
+    });
+});
+
+test("missing, invalid, or malformed file records are handled safely without information leaks", async () => {
+    await withFixture({}, async (fixture) => {
+        const nonExistentId = new mongoose.Types.ObjectId();
+        await assert.rejects(
+            fixture.service.publishFile(nonExistentId, fixture.actorContext),
+            (error) => {
+                assert.ok(error instanceof FilePublicationError);
+                assert.equal(error.code, "FILE_NOT_FOUND");
+                assert.equal(error.statusCode, 404);
+                return true;
+            }
+        );
+
+        await assert.rejects(
+            fixture.service.publishFile("invalid-id-format", fixture.actorContext),
+            (error) => {
+                assert.ok(error instanceof FilePublicationError);
+                assert.equal(error.code, "INVALID_FILE_ID");
+                assert.equal(error.statusCode, 400);
+                return true;
+            }
+        );
+
+        await assert.rejects(
+            fixture.service.publishFile(fixture.fileId, null),
+            (error) => error.code === "AUTHORIZED_ACTOR_REQUIRED" && error.statusCode === 403
+        );
+        await assert.rejects(
+            fixture.service.publishFile(fixture.fileId, { userId: "invalid-user-id" }),
+            (error) => error.code === "AUTHORIZED_ACTOR_REQUIRED" && error.statusCode === 403
+        );
+
+        // Cross-user attacker cannot discover that victim's file is not staged (prevents oracle)
+        fixture.setRecord({ ...fixture.record, status: "published" });
+        const unauthorizedActor = {
+            userId: new mongoose.Types.ObjectId(),
+            authorized: true
+        };
+        await assert.rejects(
+            fixture.service.publishFile(fixture.fileId, unauthorizedActor),
+            (error) => {
+                assert.equal(error.code, "AUTHORIZED_ACTOR_REQUIRED");
+                assert.equal(error.statusCode, 403);
+                return true;
+            }
+        );
+
+        // Legitimate owner sees 409 FILE_NOT_STAGED for non-staged file
+        await assert.rejects(
+            fixture.service.publishFile(fixture.fileId, fixture.actorContext),
+            (error) => {
+                assert.equal(error.code, "FILE_NOT_STAGED");
+                assert.equal(error.statusCode, 409);
+                return true;
+            }
+        );
+
+        // Unexpected error in authorizeActor returns 503 AUTHORIZATION_UNAVAILABLE
+        const failingAuthService = createFilePublicationService({
+            FileModel: File,
+            transaction: fixture.serviceTransaction,
+            storageConfigProvider: () => fixture.config,
+            ensurePrivateStorage: async ({ config }) => assertExpectedLayout(config),
+            platform: "linux",
+            authorizeActor: async () => { throw new Error("Database connection dropped"); },
+            logger: () => {}
+        });
+        await assert.rejects(
+            failingAuthService.publishFile(fixture.fileId, fixture.actorContext),
+            (error) => {
+                assert.equal(error.code, "AUTHORIZATION_UNAVAILABLE");
+                assert.equal(error.statusCode, 503);
+                return true;
+            }
+        );
+    });
 });

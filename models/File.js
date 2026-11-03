@@ -31,7 +31,7 @@ const fileSchema = new mongoose.Schema({
         validate: {
             validator: (value) => typeof value === "string" &&
                 value.length > 0 &&
-                !/[\\/\u0000-\u001f\u007f]/.test(value) &&
+                !/[\\/<>:"|?*\u0000-\u001f\u007f]/.test(value) &&
                 value !== "." && value !== "..",
             message: "displayFilename must be a sanitized filename"
         }

@@ -86,3 +86,58 @@ test("File lifecycle rejects incomplete or state-inconsistent publication metada
         });
     }
 });
+
+test("File displayFilename schema validator rejects Windows-reserved characters, slashes, control chars, and dot segments", async (t) => {
+    const invalidNames = [
+        ["colon", "drive:file.pdf"],
+        ["colon in middle", "lecture:final.pdf"],
+        ["less-than", "notes<1>.pdf"],
+        ["greater-than", "notes>1>.pdf"],
+        ["double-quote", 'lecture"quote.pdf'],
+        ["pipe", "lecture|pipe.pdf"],
+        ["question-mark", "lecture?question.pdf"],
+        ["asterisk", "lecture*wildcard.pdf"],
+        ["forward-slash", "path/to/lecture.pdf"],
+        ["backslash", "path\\to\\lecture.pdf"],
+        ["dot segment .", "."],
+        ["dot segment ..", ".."],
+        ["null byte", "lecture\u0000.pdf"],
+        ["control char newline", "lecture\n.pdf"],
+        ["control char carriage return", "lecture\r.pdf"],
+        ["control char tab", "lecture\t.pdf"],
+        ["control char delete (0x7f)", "lecture\u007f.pdf"]
+    ];
+
+    for (const [label, filename] of invalidNames) {
+        await t.test(label, async () => {
+            await assert.rejects(
+                new File({ ...validFile(), displayFilename: filename }).validate(),
+                /displayFilename/
+            );
+        });
+    }
+});
+
+test("File displayFilename schema validator accepts legitimate filenames", async (t) => {
+    const validNames = [
+        ["standard extension", "lecture.pdf"],
+        ["multiple extensions", "archive.tar.gz"],
+        ["spaces", "my lecture notes.pdf"],
+        ["hyphens", "math-midterm-exam-2026.pdf"],
+        ["underscores", "student_assignment_v1.pdf"],
+        ["parentheses", "syllabus (fall 2026).pdf"],
+        ["numbers and symbols combined", "CS101 (Lecture 3) - Notes_final.pdf"],
+        ["leading dot hidden file with name", ".hidden.pdf"],
+        ["image png", "photo.png"],
+        ["image jpeg", "image.jpeg"],
+        ["image webp", "graphic.webp"]
+    ];
+
+    for (const [label, filename] of validNames) {
+        await t.test(label, async () => {
+            const file = new File({ ...validFile(), displayFilename: filename });
+            await file.validate();
+            assert.equal(file.displayFilename, filename);
+        });
+    }
+});

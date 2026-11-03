@@ -15,7 +15,8 @@ const protect = require("../middleware/authMiddleware");
 const { requirePermission } = require("../middleware/permissionMiddleware");
 const userRouter = require("../routes/userRoute");
 const { createUploadController } = require("../controllers/fileController");
-const { inspectStagedFile } = require("../services/fileUploadValidation");
+const File = require("../models/File");
+const { inspectStagedFile, sanitizeDisplayFilename } = require("../services/fileUploadValidation");
 const {
     runAuditedTransaction,
     TRANSACTION_OUTCOMES
@@ -36,8 +37,8 @@ const withTempDirectory = async (callback) => {
 
 const makeTransactionHarness = ({ auditError, commitError, endError } = {}) => {
     const session = {
-        startTransaction() {},
-        async abortTransaction() {},
+        startTransaction() { },
+        async abortTransaction() { },
         async commitTransaction() { if (commitError) throw commitError; },
         async endSession() { if (endError) throw endError; }
     };
@@ -193,7 +194,7 @@ test("staging paths are revalidated after directory creation", async () => {
             return {
                 isSymbolicLink: () => false,
                 isDirectory: () => true,
-            attributes: target === root && rootLstatCount >= 3 ? 0x400 : 0
+                attributes: target === root && rootLstatCount >= 3 ? 0x400 : 0
             };
         },
         async realpath(target) { return target; },
@@ -289,7 +290,7 @@ test("transaction or audit failure triggers staging cleanup and sends no success
         transaction: harness.transaction,
         inspectFile: async () => ({ contentType: "application/pdf", size: 5, checksum: "d".repeat(64) }),
         cleanupFile: async () => { cleanupCalls += 1; },
-        logger: () => {}
+        logger: () => { }
     });
     const res = makeResponse();
     await controller({
@@ -316,7 +317,7 @@ test("a known pre-commit audit failure safely cleans the staged file", async () 
             transaction: harness.transaction,
             inspectFile: async () => ({ contentType: "application/pdf", size: 5, checksum: "d".repeat(64) }),
             cleanupFile: async () => { cleanupCalls += 1; await fs.unlink(stagedPath); },
-            logger: () => {}
+            logger: () => { }
         });
         const res = makeResponse();
         await controller({
@@ -344,7 +345,7 @@ test("an uncertain commit outcome preserves the staged file and returns a generi
             transaction: harness.transaction,
             inspectFile: async () => ({ contentType: "application/pdf", size: 5, checksum: "d".repeat(64) }),
             cleanupFile: async () => { cleanupCalls += 1; await fs.unlink(stagedPath); },
-            logger: () => {}
+            logger: () => { }
         });
         const res = makeResponse();
         await controller({
@@ -372,7 +373,7 @@ test("confirmed commit preserves the staged file", async () => {
             transaction: harness.transaction,
             inspectFile: async () => ({ contentType: "application/pdf", size: 5, checksum: "d".repeat(64) }),
             cleanupFile: async () => { cleanupCalls += 1; await fs.unlink(stagedPath); },
-            logger: () => {}
+            logger: () => { }
         });
         const res = makeResponse();
         await controller({
@@ -400,7 +401,7 @@ test("post-commit session cleanup failure preserves the file and reports the com
             transaction: harness.transaction,
             inspectFile: async () => ({ contentType: "application/pdf", size: 5, checksum: "d".repeat(64) }),
             cleanupFile: async () => { cleanupCalls += 1; await fs.unlink(stagedPath); },
-            logger: () => {}
+            logger: () => { }
         });
         const res = makeResponse();
         await controller({
@@ -449,4 +450,69 @@ test("staged uploads have no public download route or static serving", async () 
     assert.equal(userRouter.stack.some((layer) => String(layer.route?.path || "").includes("download")), false);
     const indexSource = await fs.readFile(path.join(__dirname, "..", "index.js"), "utf8");
     assert.doesNotMatch(indexSource, /express\.static\s*\(/);
+});
+
+test("sanitizeDisplayFilename sanitizes path traversals, Windows-reserved characters, and control codes", () => {
+    // Strips path traversal / directory components
+    assert.equal(sanitizeDisplayFilename("../../secret.pdf"), "secret.pdf");
+    assert.equal(sanitizeDisplayFilename("..\\..\\secret.pdf"), "secret.pdf");
+    assert.equal(sanitizeDisplayFilename("C:\\Users\\admin\\Desktop\\notes.pdf"), "notes.pdf");
+    assert.equal(sanitizeDisplayFilename("/var/log/system.log"), "system.log");
+
+    // Replaces Windows-reserved characters (<>:"|?*) with underscore
+    assert.equal(sanitizeDisplayFilename('file<1>"2":3|4?5*6.pdf'), "file_1__2__3_4_5_6.pdf");
+    assert.equal(sanitizeDisplayFilename("colon:test.pdf"), "colon_test.pdf");
+
+    // Strips control characters
+    assert.equal(sanitizeDisplayFilename("bad\u0000file\nname\r.pdf"), "badfilename.pdf");
+    assert.equal(sanitizeDisplayFilename("control\u001fname\u007f.pdf"), "controlname.pdf");
+
+    // Fallback to "upload" for empty, dot segments, or stripped strings
+    assert.equal(sanitizeDisplayFilename(""), "upload");
+    assert.equal(sanitizeDisplayFilename(null), "upload");
+    assert.equal(sanitizeDisplayFilename(undefined), "upload");
+    assert.equal(sanitizeDisplayFilename("."), "upload");
+    assert.equal(sanitizeDisplayFilename(".."), "upload");
+    assert.equal(sanitizeDisplayFilename("   "), "upload");
+    assert.equal(sanitizeDisplayFilename("/"), "upload");
+    assert.equal(sanitizeDisplayFilename("\\"), "upload");
+    assert.equal(sanitizeDisplayFilename("\u0000\u0001\u0002"), "upload");
+
+    // Preserves legitimate filenames
+    assert.equal(sanitizeDisplayFilename("lecture.pdf"), "lecture.pdf");
+    assert.equal(sanitizeDisplayFilename("my lecture notes (final).pdf"), "my lecture notes (final).pdf");
+    assert.equal(sanitizeDisplayFilename("math-midterm_exam-v2.pdf"), "math-midterm_exam-v2.pdf");
+    assert.equal(sanitizeDisplayFilename("syllabus (2026).pdf"), "syllabus (2026).pdf");
+
+    // Trims whitespace and bounds length
+    assert.equal(sanitizeDisplayFilename("   spaced.pdf   "), "spaced.pdf");
+    const longName = "a".repeat(300) + ".pdf";
+    assert.equal(sanitizeDisplayFilename(longName).length, 255);
+});
+
+test("filenames produced by sanitizeDisplayFilename are accepted by the File schema validator", async () => {
+    const rawInputs = [
+        "../../etc/passwd",
+        "C:\\Windows\\System32\\calc.exe",
+        'unsafe<file>:"name"|?.pdf',
+        "my lecture notes (2026) - v1_final.pdf",
+        "bad\u0000name\n.pdf",
+        ".",
+        "..",
+        "",
+        "a".repeat(300) + ".pdf"
+    ];
+
+    for (const raw of rawInputs) {
+        const sanitized = sanitizeDisplayFilename(raw);
+        const file = new File({
+            owner: new mongoose.Types.ObjectId(),
+            displayFilename: sanitized,
+            contentType: "application/pdf",
+            size: 1024,
+            checksum: "a".repeat(64)
+        });
+        await file.validate();
+        assert.equal(file.displayFilename, sanitized);
+    }
 });

@@ -182,17 +182,19 @@ const createFilePublicationService = ({
         if (!mongoose.isValidObjectId(fileId)) {
             throw new FilePublicationError("INVALID_FILE_ID", 400, "File identifier is invalid");
         }
+        const id = new mongoose.Types.ObjectId(fileId);
+        const rawRecord = await readFileRecord(FileModel, id);
+        if (!rawRecord) throw new FilePublicationError("FILE_NOT_FOUND", 404, "File was not found");
+
         let isAuthorized;
-        try { isAuthorized = await authorizeActor(actorContext); }
-        catch (_) {
+        try {
+            isAuthorized = await authorizeActor(actorContext, rawRecord);
+        } catch (_) {
             throw new FilePublicationError("AUTHORIZATION_UNAVAILABLE", 503, "File publication is unavailable");
         }
         if (isAuthorized !== true) {
             throw new FilePublicationError("AUTHORIZED_ACTOR_REQUIRED", 403, "An authorized actor is required");
         }
-        const id = new mongoose.Types.ObjectId(fileId);
-        const rawRecord = await readFileRecord(FileModel, id);
-        if (!rawRecord) throw new FilePublicationError("FILE_NOT_FOUND", 404, "File was not found");
         const record = await validateStagedRecord(FileModel, rawRecord, id);
 
         let layout;
