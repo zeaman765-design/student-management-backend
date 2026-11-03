@@ -9,9 +9,13 @@ const {
     PERMISSIONS,
     ROLE_PERMISSION_KEYS
 } = require("../services/permissionMatrix");
-
-const EXPECTED_DATABASE = "express";
-const EXPECTED_CLUSTER = "cluster0.ijc5frb.mongodb.net";
+const {
+    assertApprovedApplicationDatabase
+} = require("../config/applicationDatabaseTarget");
+const {
+    normalizeConfirmedHost,
+    parseConfiguredMongoTarget
+} = require("./ensureFileIndexes");
 
 const ROLE_DETAILS = {
     student: {
@@ -32,8 +36,7 @@ const ROLE_DETAILS = {
     }
 };
 
-function readFlags() {
-    const args = process.argv.slice(2);
+function readFlags(args = process.argv.slice(2)) {
     const flags = {};
 
     for (let i = 0; i < args.length; i += 1) {
@@ -50,36 +53,65 @@ function readFlags() {
         flags[key] = args[++i];
     }
 
-    const expected = {
-        "--database": EXPECTED_DATABASE,
-        "--confirm-database": EXPECTED_DATABASE,
-        "--cluster-host": EXPECTED_CLUSTER,
-        "--confirm-cluster-host": EXPECTED_CLUSTER
-    };
+    const requiredConfirmations = [
+        "--database", "--confirm-database",
+        "--cluster-host", "--confirm-cluster-host"
+    ];
 
-    for (const [key, value] of Object.entries(expected)) {
-        if (flags[key] !== value) {
+    for (const key of requiredConfirmations) {
+        if (!flags[key]) {
             throw new Error(`Missing or incorrect confirmation: ${key}`);
         }
+    }
+
+    if (flags["--database"] !== flags["--confirm-database"]) {
+        throw new Error("Missing or incorrect confirmation: --database");
+    }
+
+    try {
+        assertApprovedApplicationDatabase(flags["--database"]);
+    } catch (_) {
+        throw new Error("Missing or incorrect confirmation: --database");
+    }
+
+    if (flags["--cluster-host"] !== flags["--confirm-cluster-host"]) {
+        throw new Error("Missing or incorrect confirmation: --cluster-host");
+    }
+
+    try {
+        normalizeConfirmedHost(flags["--cluster-host"]);
+    } catch (_) {
+        throw new Error("Missing or incorrect confirmation: --cluster-host");
     }
 
     return flags;
 }
 
-function verifyTarget() {
-    const uri = process.env.MONGODB_URI;
-    validateMongoUri(uri);
+function verifyTarget(flags, configuredUri = process.env.MONGODB_URI) {
+    if (typeof configuredUri !== "string" || !configuredUri.trim()) {
+        throw new Error("MONGODB_URI is required.");
+    }
 
-    const parsed = new URL(uri);
-    const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+    validateMongoUri(configuredUri);
 
-    if (parsed.hostname.toLowerCase() !== EXPECTED_CLUSTER) {
+    let configuredTarget;
+    try {
+        configuredTarget = parseConfiguredMongoTarget(configuredUri);
+    } catch (_) {
+        throw new Error("The configured application MongoDB target could not be verified.");
+    }
+
+    const confirmedHost = normalizeConfirmedHost(flags["--cluster-host"]);
+
+    if (configuredTarget.clusterHost !== confirmedHost) {
         throw new Error("MongoDB cluster does not match the confirmed target.");
     }
 
-    if (database !== EXPECTED_DATABASE) {
+    if (configuredTarget.databaseName !== flags["--database"]) {
         throw new Error("MongoDB database does not match the confirmed target.");
     }
+
+    assertApprovedApplicationDatabase(configuredTarget.databaseName);
 }
 
 function validateDefinitions() {
@@ -270,8 +302,8 @@ async function provisionWithinTransaction(session) {
     };
 }
 
-async function main() {
-    const flags = readFlags();
+async function main(args = process.argv.slice(2)) {
+    const flags = readFlags(args);
 
     if (process.env.NODE_ENV === "production") {
         throw new Error("Provisioning is blocked in production.");
@@ -281,7 +313,7 @@ async function main() {
         throw new Error("Execution requires the explicit --execute yes flag.");
     }
 
-    verifyTarget();
+    verifyTarget(flags);
     validateDefinitions();
 
     await connectDB();
@@ -302,13 +334,23 @@ async function main() {
     }
 }
 
-main()
-    .catch(error => {
-        console.error("Provisioning stopped:", error.message);
-        process.exitCode = 1;
-    })
-    .finally(async () => {
-        if (mongoose.connection.readyState !== 0) {
-            await mongoose.disconnect();
-        }
-    });
+if (require.main === module) {
+    main()
+        .catch(error => {
+            console.error("Provisioning stopped:", error.message);
+            process.exitCode = 1;
+        })
+        .finally(async () => {
+            if (mongoose.connection.readyState !== 0) {
+                await mongoose.disconnect();
+            }
+        });
+}
+
+module.exports = {
+    readFlags,
+    verifyTarget,
+    validateDefinitions,
+    provisionWithinTransaction,
+    main
+};
