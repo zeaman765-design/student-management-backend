@@ -97,15 +97,76 @@ const resolveTrustProxy = (environment = process.env) => {
     throw invalidConfiguration("ASTU_TRUST_PROXY must be a positive integer hop count (e.g. 1) or false");
 };
 
+const FROM_EMAIL_PATTERN = /^(?:([^<>\r\n]+)\s+<([^\s@]+@[^\s@]+\.[^\s@]+)>|([^\s@]+@[^\s@]+\.[^\s@]+))$/;
+const RESEND_API_KEY_PATTERN = /^re_[A-Za-z0-9_]{16,}$/;
+
+const looksLikeApiKeyPlaceholder = (value) =>
+    /(?:placeholder|changeme|replace|your[-_]?key|api[-_]?key|sample|example)/i.test(value);
+
+const resolveResendConfig = (environment = process.env) => {
+    const apiKey = environment.RESEND_API_KEY;
+    const fromEmail = environment.RESEND_FROM_EMAIL;
+
+    const hasApiKey = typeof apiKey === "string" && apiKey.trim() !== "";
+    const hasFromEmail = typeof fromEmail === "string" && fromEmail.trim() !== "";
+
+    if (!hasApiKey && !hasFromEmail) {
+        return {
+            configured: false,
+            apiKey: null,
+            fromEmail: null
+        };
+    }
+
+    if (hasApiKey && !hasFromEmail) {
+        throw invalidConfiguration("RESEND_FROM_EMAIL is required when RESEND_API_KEY is configured");
+    }
+
+    if (!hasApiKey && hasFromEmail) {
+        throw invalidConfiguration("RESEND_API_KEY is required when RESEND_FROM_EMAIL is configured");
+    }
+
+    const trimmedKey = apiKey.trim();
+    if (trimmedKey !== apiKey || !RESEND_API_KEY_PATTERN.test(trimmedKey) || looksLikeApiKeyPlaceholder(trimmedKey)) {
+        throw invalidConfiguration("RESEND_API_KEY must contain a configured Resend API key");
+    }
+
+    const trimmedFrom = fromEmail.trim();
+    if (trimmedFrom !== fromEmail) {
+        throw invalidConfiguration("RESEND_FROM_EMAIL must contain a valid sender email address");
+    }
+
+    const match = trimmedFrom.match(FROM_EMAIL_PATTERN);
+    if (!match) {
+        throw invalidConfiguration("RESEND_FROM_EMAIL must contain a valid sender email address");
+    }
+
+    const emailPart = match[2] || match[3];
+    const namePart = match[1] ? match[1].trim() : "";
+    if (looksLikePlaceholder(emailPart) || (namePart && looksLikePlaceholder(namePart))) {
+        throw invalidConfiguration("RESEND_FROM_EMAIL must contain a valid sender email address");
+    }
+
+    return {
+        configured: true,
+        apiKey: trimmedKey,
+        fromEmail: trimmedFrom
+    };
+};
 
 const validateRuntimeEnvironment = (environment = process.env) => {
     validateMongoUri(environment.MONGODB_URI);
     validateJwtSecret(environment.JWT_SECRET);
     const allowedCorsOrigins = resolveAllowedCorsOrigins(environment);
     const trustProxy = resolveTrustProxy(environment);
+    const resendConfig = resolveResendConfig(environment);
     return Object.freeze({
         allowedCorsOrigins: Object.freeze(allowedCorsOrigins),
-        trustProxy
+        trustProxy,
+        emailDelivery: Object.freeze({
+            configured: resendConfig.configured,
+            fromEmail: resendConfig.fromEmail
+        })
     });
 };
 
@@ -118,5 +179,6 @@ module.exports = {
     resolveAllowedCorsOrigins,
     createCorsOriginCallback,
     resolveTrustProxy,
+    resolveResendConfig,
     validateRuntimeEnvironment
 };

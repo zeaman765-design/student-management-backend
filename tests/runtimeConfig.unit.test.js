@@ -7,6 +7,7 @@ const {
     resolveAllowedCorsOrigins,
     createCorsOriginCallback,
     resolveTrustProxy,
+    resolveResendConfig,
     validateRuntimeEnvironment
 } = require("../config/runtimeConfig");
 
@@ -59,9 +60,11 @@ test("runtime validation returns only non-secret configuration and rejects weak 
     });
     assert.deepEqual(validated, {
         allowedCorsOrigins: [],
-        trustProxy: false
+        trustProxy: false,
+        emailDelivery: { configured: false, fromEmail: null }
     });
     assert.equal(JSON.stringify(validated).includes("JWT"), false);
+    assert.equal(JSON.stringify(validated).includes("RESEND"), false);
 });
 
 test("trust proxy defaults to false and accepts explicit integer hop count", () => {
@@ -86,6 +89,79 @@ test("trust proxy rejects boolean true and invalid hop count values", () => {
         assert.throws(
             () => resolveTrustProxy({ ASTU_TRUST_PROXY: value }),
             (err) => err.name === "RuntimeConfigurationError" && err.message.includes("positive integer hop count")
+        );
+    }
+});
+
+test("Resend config resolves safe default unconfigured state", () => {
+    assert.deepEqual(resolveResendConfig({}), {
+        configured: false,
+        apiKey: null,
+        fromEmail: null
+    });
+    assert.deepEqual(resolveResendConfig({ RESEND_API_KEY: "", RESEND_FROM_EMAIL: "" }), {
+        configured: false,
+        apiKey: null,
+        fromEmail: null
+    });
+});
+
+test("Resend config accepts valid API key and sender email address formats", () => {
+    const validKey = "re_1234567890abcdef_9876543210";
+    const plainFrom = "noreply@astu.edu.et";
+    const formattedFrom = "ASTU Registrar <noreply@astu.edu.et>";
+
+    assert.deepEqual(resolveResendConfig({
+        RESEND_API_KEY: validKey,
+        RESEND_FROM_EMAIL: plainFrom
+    }), {
+        configured: true,
+        apiKey: validKey,
+        fromEmail: plainFrom
+    });
+
+    assert.deepEqual(resolveResendConfig({
+        RESEND_API_KEY: validKey,
+        RESEND_FROM_EMAIL: formattedFrom
+    }), {
+        configured: true,
+        apiKey: validKey,
+        fromEmail: formattedFrom
+    });
+});
+
+test("Resend config requires both API key and sender address when either is configured", () => {
+    const validKey = "re_1234567890abcdef_9876543210";
+    const validFrom = "noreply@astu.edu.et";
+
+    assert.throws(
+        () => resolveResendConfig({ RESEND_API_KEY: validKey }),
+        (err) => err.name === "RuntimeConfigurationError" && err.message.includes("RESEND_FROM_EMAIL is required")
+    );
+
+    assert.throws(
+        () => resolveResendConfig({ RESEND_FROM_EMAIL: validFrom }),
+        (err) => err.name === "RuntimeConfigurationError" && err.message.includes("RESEND_API_KEY is required")
+    );
+});
+
+test("Resend config rejects malformed and placeholder API keys and email addresses", () => {
+    const validKey = "re_1234567890abcdef_9876543210";
+    const validFrom = "noreply@astu.edu.et";
+
+    // Invalid API keys
+    for (const key of ["short", "re_short", "re_placeholder_12345", "re_your_api_key_123", "re_api_key_sample123", "   re_trimmed_fail_12345"]) {
+        assert.throws(
+            () => resolveResendConfig({ RESEND_API_KEY: key, RESEND_FROM_EMAIL: validFrom }),
+            (err) => err.name === "RuntimeConfigurationError" && err.message.includes("RESEND_API_KEY")
+        );
+    }
+
+    // Invalid sender emails
+    for (const from of ["invalid-email", "ASTU <invalid>", "user@example.com", "ASTU Registrar <replace_me@astu.edu.et>", "  noreply@astu.edu.et  "]) {
+        assert.throws(
+            () => resolveResendConfig({ RESEND_API_KEY: validKey, RESEND_FROM_EMAIL: from }),
+            (err) => err.name === "RuntimeConfigurationError" && err.message.includes("RESEND_FROM_EMAIL")
         );
     }
 });
