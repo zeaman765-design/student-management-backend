@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const mongoose = require("mongoose");
-const { createUserRoleAdministrationService } = require("../services/userRoleAdministrationService");
+const { createUserRoleAdministrationService, _testHooks } = require("../services/userRoleAdministrationService");
 
 const objectId = () => new mongoose.Types.ObjectId();
 
@@ -15,11 +15,16 @@ const query = (value) => {
     return result;
 };
 
-const makeHarness = ({ actor, target, role, lookupFailure } = {}) => {
+const makeHarness = ({ actor, target, role, lookupFailure, userLockFails = false, transactionRunner } = {}) => {
     const state = {
         transactionCalls: 0,
         auditWrites: 0,
         assignmentWrites: 0
+    };
+    const lockState = {
+        lockCalls: 0,
+        lockedId: null,
+        lockSession: null
     };
     const failingQuery = () => {
         const result = {
@@ -38,6 +43,14 @@ const makeHarness = ({ actor, target, role, lookupFailure } = {}) => {
             if (actor && String(id) === String(actor._id)) return query(actor);
             if (target && String(id) === String(target._id)) return query(target);
             return query(null);
+        },
+        acquireReferenceLock: async (id, session) => {
+            lockState.lockCalls += 1;
+            lockState.lockedId = id;
+            lockSession = session;
+            lockState.lockSession = session;
+            if (userLockFails) return false;
+            return true;
         }
     };
     const RoleModel = {
@@ -57,12 +70,12 @@ const makeHarness = ({ actor, target, role, lookupFailure } = {}) => {
         UserRoleModel,
         AuditLogModel,
         connection: {},
-        transactionRunner: async () => {
+        transactionRunner: transactionRunner || (async () => {
             state.transactionCalls += 1;
             throw new Error("transaction must not run");
-        }
+        })
     });
-    return { service, state };
+    return { service, state, lockState };
 };
 
 const canonicalRoles = ["student", "system_admin", "lecturer", "academic_staff"];
@@ -340,4 +353,100 @@ test("legacy User.role labels do not influence the service policy", async () => 
     );
 
     assert.deepEqual(harness.state, { transactionCalls: 0, auditWrites: 0, assignmentWrites: 0 });
+});
+
+
+test("grantRole acquires target user reference lock within transaction", async () => {
+    const { actor, target } = activeUsers();
+    const role = activeRole("student");
+    const fakeSession = { id: "test-session" };
+
+    _testHooks.ASSIGNABLE_ROLE_KEYS.add("student");
+    try {
+        const harness = makeHarness({
+            actor,
+            target,
+            role,
+            transactionRunner: async ({ mutate }) => {
+                return await mutate(fakeSession);
+            }
+        });
+
+        // Mutate will attempt UserRoleModel.findOne after acquireReferenceLock.
+        // It throws from UserRoleModel.findOne, but after acquireReferenceLock has already run!
+        await assert.rejects(
+            harness.service.grantRole({ actorId: actor._id, targetUserId: target._id, roleKey: "student" }),
+            (err) => {
+                assert.equal(harness.lockState.lockCalls, 1);
+                assert.equal(String(harness.lockState.lockedId), String(target._id));
+                assert.equal(harness.lockState.lockSession, fakeSession);
+                return true;
+            }
+        );
+    } finally {
+        _testHooks.ASSIGNABLE_ROLE_KEYS.delete("student");
+    }
+});
+
+test("grantRole fails with 404 when target user reference lock returns false", async () => {
+    const { actor, target } = activeUsers();
+    const role = activeRole("student");
+    const fakeSession = { id: "test-session" };
+
+    _testHooks.ASSIGNABLE_ROLE_KEYS.add("student");
+    try {
+        const harness = makeHarness({
+            actor,
+            target,
+            role,
+            userLockFails: true,
+            transactionRunner: async ({ mutate }) => {
+                return await mutate(fakeSession);
+            }
+        });
+
+        await expectRejection(
+            harness.service.grantRole({ actorId: actor._id, targetUserId: target._id, roleKey: "student" }),
+            404,
+            "TARGET_NOT_FOUND"
+        );
+        assert.equal(harness.lockState.lockCalls, 1);
+        assert.equal(String(harness.lockState.lockedId), String(target._id));
+    } finally {
+        _testHooks.ASSIGNABLE_ROLE_KEYS.delete("student");
+    }
+});
+
+test("revokeRole fails with 404 when target user reference lock returns false", async () => {
+    const { actor, target } = activeUsers();
+    const role = activeRole("student");
+    const fakeSession = { id: "test-session" };
+
+    _testHooks.MANAGEABLE_ROLE_KEYS.add("student");
+    try {
+        const harness = makeHarness({
+            actor,
+            target,
+            role,
+            userLockFails: true,
+            transactionRunner: async ({ mutate }) => {
+                return await mutate(fakeSession);
+            }
+        });
+
+        await expectRejection(
+            harness.service.revokeRole({
+                actorId: actor._id,
+                targetUserId: target._id,
+                roleKey: "student",
+                reason: "manual_review"
+            }),
+            404,
+            "TARGET_NOT_FOUND"
+        );
+        assert.equal(harness.lockState.lockCalls, 1);
+        assert.equal(String(harness.lockState.lockedId), String(target._id));
+    } finally {
+        _testHooks.MANAGEABLE_ROLE_KEYS.delete("student");
+    }
 });

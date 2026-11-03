@@ -1,6 +1,7 @@
 const User = require("../models/User");
 const Role = require("../models/Role");
 const UserRole = require("../models/UserRole");
+const Student = require("../models/student");
 const {
     runAuditedTransaction,
     TRANSACTION_OUTCOMES,
@@ -102,12 +103,28 @@ const deleteUser = async (req, res) => {
         const user = await runAuditedTransaction({
             connection: User.db,
             mutate: async (session) => {
+                const locked = await User.acquireReferenceLock(id, session);
+                if (!locked) {
+                    throw Object.assign(new Error("User not found"), { statusCode: 404 });
+                }
+
                 const targetUser = await withSession(
                     User.findById(id).select("_id disabledAt"),
                     session
                 ).lean();
                 if (!targetUser) {
                     throw Object.assign(new Error("User not found"), { statusCode: 404 });
+                }
+
+                const linkedStudent = await withSession(
+                    Student.findOne({ linkedUser: targetUser._id }),
+                    session
+                ).select("_id").lean();
+                if (linkedStudent) {
+                    throw Object.assign(
+                        new Error("Cannot delete user with an active linked student profile; unlink or resolve the student record first"),
+                        { statusCode: 409 }
+                    );
                 }
 
                 // Use the RBAC assignment and active role definition, not the
@@ -124,6 +141,16 @@ const deleteUser = async (req, res) => {
                         Role.findOne({ _id: { $in: roleIds }, key: "system_admin", active: true }),
                         session
                     ).lean();
+                }
+
+                const nonAdminAssignments = targetAssignments.filter(
+                    (assignment) => !adminRole || String(assignment.role) !== String(adminRole._id)
+                );
+                if (nonAdminAssignments.length > 0) {
+                    throw Object.assign(
+                        new Error("Cannot delete user with active role assignments; revoke all assigned roles first"),
+                        { statusCode: 409 }
+                    );
                 }
 
                 if (adminRole && !targetUser.disabledAt) {
@@ -159,6 +186,21 @@ const deleteUser = async (req, res) => {
                             { statusCode: 409 }
                         );
                     }
+                }
+
+                if (targetAssignments.length > 0) {
+                    await UserRole.updateMany(
+                        { user: targetUser._id, status: "assigned" },
+                        {
+                            $set: {
+                                status: "revoked",
+                                revokedAt: new Date(),
+                                revokedBy: actorId,
+                                revocationReason: "manual_review"
+                            }
+                        },
+                        { session }
+                    );
                 }
 
                 const deletedUser = await User.findByIdAndDelete(id, { session });

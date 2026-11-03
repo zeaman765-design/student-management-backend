@@ -5,6 +5,7 @@ const User = require("../models/User");
 const Role = require("../models/Role");
 const UserRole = require("../models/UserRole");
 const AuditLog = require("../models/AuditLog");
+const Student = require("../models/student");
 const { deleteUser } = require("../controllers/userController");
 
 const replace = (target, key, value) => {
@@ -41,7 +42,9 @@ const makeHarness = ({
     remainingAssignments = [],
     activeAdminCount = 0,
     auditError = null,
-    roleLockError = null
+    roleLockError = null,
+    linkedStudent = null,
+    lockSucceeds = true
 } = {}) => {
     const events = [];
     const session = {
@@ -58,6 +61,12 @@ const makeHarness = ({
 
     const restores = [
         replace(User.db, "startSession", async () => session),
+        replace(User, "acquireReferenceLock", async (id, s) => {
+            events.push("lock");
+            assert.equal(String(id), String(targetId));
+            assert.equal(s, session);
+            return lockSucceeds;
+        }),
         replace(User, "findById", (id) => {
             events.push("targetLookup");
             assert.equal(String(id), String(targetId));
@@ -68,6 +77,18 @@ const makeHarness = ({
             assert.equal(String(id), String(targetId));
             assert.equal(options.session, session);
             return userRecord;
+        }),
+        replace(Student, "findOne", (filter) => {
+            events.push("studentLookup");
+            assert.equal(String(filter.linkedUser), String(targetId));
+            return query(linkedStudent);
+        }),
+        replace(UserRole, "updateMany", async (filter, update, options) => {
+            events.push("roleRevoke");
+            assert.equal(String(filter.user), String(targetId));
+            assert.equal(filter.status, "assigned");
+            assert.equal(options.session, session);
+            return { matchedCount: 1, modifiedCount: 1 };
         }),
         replace(UserRole, "find", (filter) => {
             if (filter.user) {
@@ -230,6 +251,165 @@ test("audit failure prevents a successful deletion response", async () => {
         assert.equal(harness.req.auditRecorded, undefined);
         assert.ok(harness.events.includes("abort"));
         assert.ok(!harness.events.includes("commit"));
+    } finally {
+        harness.restore();
+    }
+});
+
+test("deletion is rejected with 409 when a Student references the user via linkedUser", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const linkedStudent = { _id: new mongoose.Types.ObjectId(), linkedUser: targetId };
+    const harness = makeHarness({ targetId, linkedStudent });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 409);
+        assert.deepEqual(harness.res.body, {
+            message: "Cannot delete user with an active linked student profile; unlink or resolve the student record first"
+        });
+        assert.ok(harness.events.includes("studentLookup"));
+        assert.ok(!harness.events.includes("delete"));
+        assert.ok(harness.events.includes("abort"));
+    } finally {
+        harness.restore();
+    }
+});
+
+test("deletion is rejected with 409 when active non-admin UserRole assignments exist", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const lecturerRole = { _id: new mongoose.Types.ObjectId(), key: "lecturer", active: true };
+    const harness = makeHarness({
+        targetId,
+        targetAssignments: [{ user: targetId, role: lecturerRole._id }],
+        adminRole: null
+    });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 409);
+        assert.deepEqual(harness.res.body, {
+            message: "Cannot delete user with active role assignments; revoke all assigned roles first"
+        });
+        assert.ok(!harness.events.includes("delete"));
+        assert.ok(harness.events.includes("abort"));
+    } finally {
+        harness.restore();
+    }
+});
+
+test("user with revoked role history and no active assignments can be deleted, preserving role history", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    let deleteManyCalled = false;
+    const restoreDeleteMany = replace(UserRole, "deleteMany", async () => {
+        deleteManyCalled = true;
+        return { deletedCount: 0 };
+    });
+    const harness = makeHarness({
+        targetId,
+        targetAssignments: [] // no active assignments
+    });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 200);
+        assert.deepEqual(harness.res.body, { message: "User deleted successfully" });
+        assert.equal(deleteManyCalled, false, "UserRole.deleteMany must never be called; history is preserved");
+        assert.ok(harness.events.includes("delete"));
+        assert.ok(harness.events.includes("commit"));
+    } finally {
+        restoreDeleteMany();
+        harness.restore();
+    }
+});
+
+test("deleting one administrator soft-revokes active role assignment and preserves history without deleteMany", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const adminRole = { _id: new mongoose.Types.ObjectId(), key: "system_admin", active: true };
+    let deleteManyCalled = false;
+    const restoreDeleteMany = replace(UserRole, "deleteMany", async () => {
+        deleteManyCalled = true;
+        return { deletedCount: 0 };
+    });
+    const harness = makeHarness({
+        targetId,
+        deletedUser: { _id: targetId, disabledAt: undefined },
+        targetAssignments: [{ user: targetId, role: adminRole._id }],
+        adminRole,
+        remainingAssignments: [
+            { user: targetId },
+            { user: new mongoose.Types.ObjectId() }
+        ],
+        activeAdminCount: 2
+    });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 200);
+        assert.ok(harness.events.includes("roleRevoke"), "Active assignment must be soft-revoked");
+        assert.equal(deleteManyCalled, false, "UserRole.deleteMany must never be called");
+        assert.ok(harness.events.includes("delete"));
+        assert.ok(harness.events.includes("commit"));
+    } finally {
+        restoreDeleteMany();
+        harness.restore();
+    }
+});
+
+test("deletion checks use the transaction session for student lookup and role revocation", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const adminRole = { _id: new mongoose.Types.ObjectId(), key: "system_admin", active: true };
+    const harness = makeHarness({
+        targetId,
+        deletedUser: { _id: targetId, disabledAt: undefined },
+        targetAssignments: [{ user: targetId, role: adminRole._id }],
+        adminRole,
+        remainingAssignments: [
+            { user: targetId },
+            { user: new mongoose.Types.ObjectId() }
+        ],
+        activeAdminCount: 2
+    });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 200);
+        assert.ok(harness.events.includes("studentLookup"));
+        assert.ok(harness.events.includes("roleRevoke"));
+    } finally {
+        harness.restore();
+    }
+});
+test("user deletion acquires reference lock before student and role checks", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const harness = makeHarness({
+        targetId,
+        deletedUser: { _id: targetId, role: "user", disabledAt: undefined }
+    });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 200);
+        const lockIndex = harness.events.indexOf("lock");
+        const targetLookupIndex = harness.events.indexOf("targetLookup");
+        const studentLookupIndex = harness.events.indexOf("studentLookup");
+        const deleteIndex = harness.events.indexOf("delete");
+        assert.ok(lockIndex !== -1, "lock must be acquired");
+        assert.ok(lockIndex < targetLookupIndex, "lock must precede target lookup");
+        assert.ok(lockIndex < studentLookupIndex, "lock must precede student check");
+        assert.ok(lockIndex < deleteIndex, "lock must precede deletion");
+    } finally {
+        harness.restore();
+    }
+});
+
+test("user deletion fails with 404 when acquireReferenceLock returns false", async () => {
+    const targetId = new mongoose.Types.ObjectId();
+    const harness = makeHarness({
+        targetId,
+        lockSucceeds: false
+    });
+    try {
+        await deleteUser(harness.req, harness.res, () => {});
+        assert.equal(harness.res.statusCode, 404);
+        assert.deepEqual(harness.res.body, { message: "User not found" });
+        assert.ok(harness.events.includes("lock"));
+        assert.ok(!harness.events.includes("studentLookup"), "student check must not run if lock fails");
+        assert.ok(!harness.events.includes("delete"), "delete must not run if lock fails");
+        assert.ok(harness.events.includes("abort"));
     } finally {
         harness.restore();
     }

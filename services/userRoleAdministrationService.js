@@ -172,6 +172,10 @@ const createUserRoleAdministrationService = ({
                 connection,
                 auditModel: AuditLogModel,
                 mutate: async (session) => {
+                    const locked = await UserModel.acquireReferenceLock(targetObjectId, session);
+                    if (!locked) {
+                        throw fail(404, "TARGET_NOT_FOUND", "The target user could not be found");
+                    }
                     await ensureActor(UserModel, actorObjectId, session);
                     await ensureEnabledTarget(UserModel, targetObjectId, session);
                     const transactionRole = await ensureRole(RoleModel, key, session);
@@ -257,6 +261,10 @@ const createUserRoleAdministrationService = ({
                 connection,
                 auditModel: AuditLogModel,
                 mutate: async (session) => {
+                    const locked = await UserModel.acquireReferenceLock(targetObjectId, session);
+                    if (!locked) {
+                        throw fail(404, "TARGET_NOT_FOUND", "The target user could not be found");
+                    }
                     await ensureActor(UserModel, actorObjectId, session);
                     await ensureTarget(UserModel, targetObjectId, session);
                     const transactionRole = await ensureRole(RoleModel, key, session);
@@ -320,4 +328,10 @@ const createUserRoleAdministrationService = ({
     return { grantRole, revokeRole };
 };
 
-module.exports = { createUserRoleAdministrationService };
+module.exports = {
+    createUserRoleAdministrationService,
+    _testHooks: {
+        ASSIGNABLE_ROLE_KEYS,
+        MANAGEABLE_ROLE_KEYS
+    }
+};

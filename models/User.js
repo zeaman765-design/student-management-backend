@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const crypto = require("crypto");
 
 const userSchema = new mongoose.Schema(
     {
@@ -44,6 +45,30 @@ const userSchema = new mongoose.Schema(
     }
 );
 
+
+// All transactions that protect User references write to this same document.
+// The temporary field is removed before the transaction can commit.
+userSchema.statics.acquireReferenceLock = async function (id, session) {
+    const lockField = `__astuTxnLock_${crypto.randomUUID().replace(/-/g, "")}`;
+    const targetId = (typeof id === "string" && mongoose.isValidObjectId(id))
+        ? new mongoose.Types.ObjectId(id)
+        : id;
+    const locked = await this.collection.updateOne(
+        { _id: targetId },
+        { $set: { [lockField]: true } },
+        { session }
+    );
+    if (locked.matchedCount !== 1) {
+        return false;
+    }
+
+    await this.collection.updateOne(
+        { _id: targetId },
+        { $unset: { [lockField]: "" } },
+        { session }
+    );
+    return true;
+};
 const User = mongoose.model("User", userSchema);
 
 module.exports = User;
