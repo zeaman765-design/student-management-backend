@@ -4,9 +4,13 @@ dotenv.config();
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const { createCorsOriginCallback, validateRuntimeEnvironment } = require('./config/runtimeConfig');
+const { createCorsOriginCallback, validateRuntimeEnvironment, resolveTrustProxy } = require('./config/runtimeConfig');
 const app = express();
 app.disable('x-powered-by');
+const configuredTrustProxy = resolveTrustProxy();
+if (configuredTrustProxy !== false) {
+    app.set('trust proxy', configuredTrustProxy);
+}
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: false
@@ -66,7 +70,12 @@ const logReadinessIssues = (logger, label, issues, includeMessages = false) => {
 // block startup. Index creation is available only through a manual setup CLI.
 const startServer = async (dependencies = {}) => {
     const environment = dependencies.environment || process.env;
-    validateRuntimeEnvironment(environment);
+    const runtimeConfig = validateRuntimeEnvironment(environment);
+    if (runtimeConfig.trustProxy !== false) {
+        app.set('trust proxy', runtimeConfig.trustProxy);
+    } else {
+        app.set('trust proxy', false);
+    }
     const connect = dependencies.connect || connectDB;
     const checkAcademicYearIndexes = dependencies.checkAcademicYearIndexes ||
         (() => AcademicYear.checkSafeIndexes());

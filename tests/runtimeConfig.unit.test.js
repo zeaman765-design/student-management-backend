@@ -6,6 +6,7 @@ const {
     validateJwtSecret,
     resolveAllowedCorsOrigins,
     createCorsOriginCallback,
+    resolveTrustProxy,
     validateRuntimeEnvironment
 } = require("../config/runtimeConfig");
 
@@ -56,6 +57,35 @@ test("runtime validation returns only non-secret configuration and rejects weak 
         JWT_SECRET: "F3c7bA1eD9f0A4c6B8d2E5a7C1f9D3b6",
         NODE_ENV: "production"
     });
-    assert.deepEqual(validated, { allowedCorsOrigins: [] });
+    assert.deepEqual(validated, {
+        allowedCorsOrigins: [],
+        trustProxy: false
+    });
     assert.equal(JSON.stringify(validated).includes("JWT"), false);
+});
+
+test("trust proxy defaults to false and accepts explicit integer hop count", () => {
+    assert.equal(resolveTrustProxy({}), false);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: "" }), false);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: "false" }), false);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: false }), false);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: "1" }), 1);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: 1 }), 1);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: "2" }), 2);
+    assert.equal(resolveTrustProxy({ ASTU_TRUST_PROXY: 10 }), 10);
+});
+
+test("trust proxy rejects boolean true and invalid hop count values", () => {
+    for (const value of [true, "true"]) {
+        assert.throws(
+            () => resolveTrustProxy({ ASTU_TRUST_PROXY: value }),
+            (err) => err.name === "RuntimeConfigurationError" && err.message.includes("cannot be set to true")
+        );
+    }
+    for (const value of ["0", 0, "-1", -1, "11", 11, "abc", "*", "1.5"]) {
+        assert.throws(
+            () => resolveTrustProxy({ ASTU_TRUST_PROXY: value }),
+            (err) => err.name === "RuntimeConfigurationError" && err.message.includes("positive integer hop count")
+        );
+    }
 });

@@ -78,11 +78,35 @@ const createCorsOriginCallback = (environmentProvider = () => process.env) => (o
     }
 };
 
+const resolveTrustProxy = (environment = process.env) => {
+    const value = environment.ASTU_TRUST_PROXY;
+    if (value === undefined || value === "" || value === false || value === "false") {
+        return false;
+    }
+    if (value === true || value === "true") {
+        throw invalidConfiguration("ASTU_TRUST_PROXY cannot be set to true. Use an explicit hop count (e.g. 1) or false.");
+    }
+    if (typeof value === "number") {
+        if (Number.isInteger(value) && value >= 1 && value <= 10) return value;
+        throw invalidConfiguration("ASTU_TRUST_PROXY must be a positive integer hop count (e.g. 1) or false");
+    }
+    if (typeof value === "string" && /^[1-9]\d*$/.test(value.trim())) {
+        const num = Number(value.trim());
+        if (num >= 1 && num <= 10) return num;
+    }
+    throw invalidConfiguration("ASTU_TRUST_PROXY must be a positive integer hop count (e.g. 1) or false");
+};
+
+
 const validateRuntimeEnvironment = (environment = process.env) => {
     validateMongoUri(environment.MONGODB_URI);
     validateJwtSecret(environment.JWT_SECRET);
     const allowedCorsOrigins = resolveAllowedCorsOrigins(environment);
-    return Object.freeze({ allowedCorsOrigins: Object.freeze(allowedCorsOrigins) });
+    const trustProxy = resolveTrustProxy(environment);
+    return Object.freeze({
+        allowedCorsOrigins: Object.freeze(allowedCorsOrigins),
+        trustProxy
+    });
 };
 
 module.exports = {
@@ -93,5 +117,6 @@ module.exports = {
     validateJwtSecret,
     resolveAllowedCorsOrigins,
     createCorsOriginCallback,
+    resolveTrustProxy,
     validateRuntimeEnvironment
 };
