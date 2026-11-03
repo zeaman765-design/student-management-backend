@@ -7,8 +7,10 @@
 const mongoose = require("mongoose");
 const securityIndexSetup = require("../services/securityIndexSetup");
 const applicationSetup = require("./ensureApplicationSecurityIndexes");
+const {
+    assertApprovedApplicationDatabase
+} = require("../config/applicationDatabaseTarget");
 
-const DATABASE_NAME = "express";
 const EXPECTED_INDEX_COUNT = 17;
 const INDEX_STATUS = Object.freeze({
     MISSING: "missing",
@@ -31,11 +33,12 @@ const safeErrorClassification = (error) => ({
 
 const validateDiagnosticTargetUsing = (args, configuredUri, validator) => {
     const target = validator(args, configuredUri);
-    if (!target || target.databaseName !== DATABASE_NAME || target.uri !== configuredUri ||
+    assertApprovedApplicationDatabase(target?.databaseName);
+    if (!target || target.uri !== configuredUri ||
         typeof target.clusterHost !== "string" || target.clusterHost.length === 0) {
         throw new Error("Application diagnostic target could not be verified");
     }
-    return { databaseName: DATABASE_NAME, uri: configuredUri };
+    return { databaseName: target.databaseName, uri: configuredUri };
 };
 
 const validateDiagnosticTarget = (args, configuredUri) =>
@@ -278,7 +281,7 @@ const runApplicationSecurityIndexDiagnosticInternal = async ({
     };
     const result = {
         status: "incomplete",
-        target: { database: DATABASE_NAME },
+        target: { database: "unconfirmed" },
         collections: [],
         diagnostics: []
     };
@@ -287,6 +290,7 @@ const runApplicationSecurityIndexDiagnosticInternal = async ({
     let prepared;
     try {
         target = validateDiagnosticTargetUsing(args, configuredUri, deps.validateApplicationTarget);
+        result.target.database = target.databaseName;
         prepared = deps.securityIndexSetup.prepareSecurityIndexSetup();
         if (!Array.isArray(prepared?.expected) || prepared.expected.length !== EXPECTED_INDEX_COUNT) {
             throw new Error("Unexpected approved index set");
@@ -301,8 +305,8 @@ const runApplicationSecurityIndexDiagnosticInternal = async ({
     try {
         connection = deps.mongoose.createConnection();
         await connection.openUri(target.uri, { autoIndex: false, autoCreate: false });
-        if (connection.readyState !== 1 || !connection.db || connection.name !== DATABASE_NAME ||
-            connection.db.databaseName !== DATABASE_NAME) {
+        if (connection.readyState !== 1 || !connection.db || connection.name !== target.databaseName ||
+            connection.db.databaseName !== target.databaseName) {
             throw new Error("Connected application database could not be verified");
         }
 
@@ -371,7 +375,7 @@ const main = async () => {
     } catch (error) {
         result = {
             status: "incomplete",
-            target: { database: DATABASE_NAME },
+            target: { database: "unconfirmed" },
             collections: [],
             diagnostics: [{ operation: "diagnostic", ...safeErrorClassification(error) }]
         };
@@ -391,7 +395,7 @@ if (require.main === module) {
     main().catch((error) => {
         console.log(JSON.stringify({
             status: "incomplete",
-            target: { database: DATABASE_NAME },
+            target: { database: "unconfirmed" },
             collections: [],
             diagnostics: [{ operation: "unhandled", ...safeErrorClassification(error) }]
         }, null, 2));

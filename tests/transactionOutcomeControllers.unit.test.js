@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 const User = require("../models/User");
 const UserRole = require("../models/UserRole");
 const AuditLog = require("../models/AuditLog");
+const Student = require("../models/student");
 const userController = require("../controllers/userController");
 
 const replace = (target, key, value) => {
@@ -41,6 +42,12 @@ const makeHarness = ({ commitError, endError, operation = "delete" } = {}) => {
         })
     ];
     if (operation === "delete") {
+        restore.push(replace(User, "acquireReferenceLock", async () => true));
+        restore.push(replace(Student, "findOne", () => ({
+            session() { return this; },
+            select() { return this; },
+            lean: async () => null
+        })));
         restore.push(replace(User, "findById", () => ({
             select() { return this; },
             session() { return this; },

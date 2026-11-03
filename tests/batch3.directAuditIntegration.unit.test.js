@@ -48,10 +48,15 @@ const makeOperations = (events, ids) => [
         const targetUser = { _id: ids.target, disabledAt: null };
         const deleted = { _id: ids.target, name: "Legacy user" };
         const restores = [
+            replace(User, "acquireReferenceLock", async (_id, session) => {
+                events.push(["user-lock", session]);
+                return true;
+            }),
             replace(User, "findById", (id) => {
                 assert.equal(id, ids.target.toString());
                 return query(targetUser, events, "user-lookup");
             }),
+            replace(Student, "findOne", () => query(null, events, "student-lookup")),
             replace(UserRole, "find", () => query([], events, "user-roles")),
             replace(User, "findByIdAndDelete", (id, options) => {
                 events.push(["domain-write", options.session]);

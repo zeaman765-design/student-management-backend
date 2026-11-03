@@ -21,8 +21,10 @@ const {
     checkSecurityAuthorizationReadiness,
     isSecurityAuthorizationReady
 } = require("../services/securityReadiness");
+const {
+    assertApprovedApplicationDatabase
+} = require("../config/applicationDatabaseTarget");
 
-const TARGET_DATABASE = "express";
 const PERMISSION_KEY = "students:read:any";
 
 const sourceModels = {
@@ -62,7 +64,9 @@ function readArguments(args) {
     }
 
     const target = parseConfirmedTarget(targetArgs);
-    if (target.databaseName !== TARGET_DATABASE) {
+    try {
+        assertApprovedApplicationDatabase(target.databaseName);
+    } catch (_) {
         throw new Error("The confirmed application database is invalid.");
     }
 

@@ -8,13 +8,15 @@
 "use strict";
 
 const {
-    parseConfirmedTarget,
-    parseConfiguredMongoTarget,
-    normalizeConfirmedHost
+    parseConfirmedTarget
 } = require("./ensureFileIndexes");
+const {
+    APPROVED_APPLICATION_DATABASES,
+    assertApprovedApplicationDatabase,
+    validateApplicationDatabaseTarget: validateSharedApplicationTarget
+} = require("../config/applicationDatabaseTarget");
 const securityIndexSetup = require("../services/securityIndexSetup");
 
-const DATABASE_NAME = "express";
 const { SecurityIndexSetupError } = securityIndexSetup;
 
 const fail = (message) => { throw new SecurityIndexSetupError(message); };
@@ -26,47 +28,20 @@ const getConfirmedTarget = (args) => {
     } catch (_) {
         fail("Matching database and cluster-host confirmation arguments are required.");
     }
-    if (target.databaseName !== DATABASE_NAME) {
-        fail("The confirmed application database must be express.");
+    try {
+        assertApprovedApplicationDatabase(target.databaseName);
+    } catch (err) {
+        fail(err.message);
     }
     return target;
 };
 
 const validateApplicationTarget = (args, configuredUri) => {
-    const target = getConfirmedTarget(args);
-    if (typeof configuredUri !== "string" || !configuredUri) {
-        fail("The configured application MongoDB target could not be verified.");
-    }
-
-    let configuredTarget;
-    let parsedUri;
     try {
-        configuredTarget = parseConfiguredMongoTarget(configuredUri);
-        parsedUri = new URL(configuredUri);
-    } catch (_) {
-        fail("The configured application MongoDB target could not be verified.");
+        return validateSharedApplicationTarget(args, configuredUri);
+    } catch (err) {
+        fail(err.message);
     }
-
-    // Reject every spelling or duplicate occurrence of the driver's database
-    // override so the URI path is the only possible database selector.
-    const databaseOverrides = [...parsedUri.searchParams.keys()]
-        .filter((name) => name.toLowerCase() === "dbname");
-    if (databaseOverrides.length !== 0 || parsedUri.hash !== "") {
-        fail("The configured application MongoDB target has an unsupported override.");
-    }
-
-    let confirmedHost;
-    try {
-        confirmedHost = normalizeConfirmedHost(target.clusterHost);
-    } catch (_) {
-        fail("The confirmed application cluster host could not be validated.");
-    }
-    if (configuredTarget.databaseName !== DATABASE_NAME ||
-        configuredTarget.clusterHost !== confirmedHost) {
-        fail("The configured application target does not match the confirmations.");
-    }
-
-    return { databaseName: DATABASE_NAME, clusterHost: confirmedHost, uri: configuredUri };
 };
 
 const runSetup = async (args = process.argv.slice(2)) => {

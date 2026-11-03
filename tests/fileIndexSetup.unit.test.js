@@ -13,9 +13,9 @@ const {
 } = require("../scripts/ensureFileIndexes");
 
 const confirmedTarget = {
-    confirmedDatabaseName: "astu_test",
+    confirmedDatabaseName: "express",
     confirmedClusterHost: "cluster.example.test",
-    configuredMongoUri: "mongodb+srv://cluster.example.test/astu_test?retryWrites=true"
+    configuredMongoUri: "mongodb+srv://cluster.example.test/express?retryWrites=true"
 };
 
 const makeFixture = ({ records = [], indexes = [], createFailure } = {}) => {
@@ -23,7 +23,7 @@ const makeFixture = ({ records = [], indexes = [], createFailure } = {}) => {
     const createCalls = [];
     const model = {
         schema: File.schema,
-        db: { readyState: 1, name: "astu_test" },
+        db: { readyState: 1, name: "express" },
         collection: {
             indexes: async () => actualIndexes.map((index) => ({ ...index })),
             find: (_filter, options) => {
@@ -94,10 +94,10 @@ test("database target must match before preflight or index writes", async () => 
         { name: "FileIndexSetupError" }
     );
     assert.deepEqual(fixture.createCalls, []);
-    const args = ["--database", "astu_test", "--confirm-database", "astu_test",
+    const args = ["--database", "express", "--confirm-database", "express",
         "--cluster-host", "cluster.example.test", "--confirm-cluster-host", "cluster.example.test"];
     assert.deepEqual(parseConfirmedTarget(args), {
-        databaseName: "astu_test", clusterHost: "cluster.example.test"
+        databaseName: "express", clusterHost: "cluster.example.test"
     });
     assert.throws(() => parseConfirmedTarget([
         ...args.slice(0, 4), "--cluster-host", "one.example.test",
@@ -114,12 +114,12 @@ test("configured database and cluster host must match explicit confirmations", a
     await assert.rejects(ensureFileIndexes({
         ...confirmedTarget,
         FileModel: fixture.model,
-        configuredMongoUri: "mongodb+srv://other-cluster.example.test/astu_test"
+        configuredMongoUri: "mongodb+srv://other-cluster.example.test/express"
     }), /does not match the explicitly confirmed target/);
     assert.deepEqual(fixture.createCalls, []);
 
-    assert.deepEqual(parseConfiguredMongoTarget("mongodb+srv://cluster.example.test/astu_test"), {
-        databaseName: "astu_test", clusterHost: "cluster.example.test"
+    assert.deepEqual(parseConfiguredMongoTarget("mongodb+srv://cluster.example.test/express"), {
+        databaseName: "express", clusterHost: "cluster.example.test"
     });
     assert.throws(() => parseConfiguredMongoTarget("not-a-mongodb-uri"), FileIndexSetupError);
 });
@@ -258,4 +258,112 @@ test("index creation and post-setup verification failures fail safely", async (t
             /do not match the approved definitions after setup/
         );
     });
+});
+
+test("file index target validation enforces approved application databases and rejection rules", async () => {
+    // 1. Valid express target
+    const expressArgs = [
+        "--database", "express", "--confirm-database", "express",
+        "--cluster-host", "cluster.example.test", "--confirm-cluster-host", "cluster.example.test"
+    ];
+    assert.deepEqual(parseConfirmedTarget(expressArgs), {
+        databaseName: "express", clusterHost: "cluster.example.test"
+    });
+    const expressFixture = makeFixture({ indexes: exactExistingIndexes() });
+    const expressResult = await ensureFileIndexes({
+        FileModel: expressFixture.model,
+        confirmedDatabaseName: "express",
+        confirmedClusterHost: "cluster.example.test",
+        configuredMongoUri: "mongodb+srv://cluster.example.test/express?retryWrites=true"
+    });
+    assert.deepEqual(expressResult, ["file_storage_key_unique", "file_owner_created_lookup"]);
+
+    // 2. Valid astu_dev target
+    const devArgs = [
+        "--database", "astu_dev", "--confirm-database", "astu_dev",
+        "--cluster-host", "cluster.example.test", "--confirm-cluster-host", "cluster.example.test"
+    ];
+    assert.deepEqual(parseConfirmedTarget(devArgs), {
+        databaseName: "astu_dev", clusterHost: "cluster.example.test"
+    });
+    const devFixture = {
+        schema: File.schema,
+        db: { readyState: 1, name: "astu_dev" },
+        collection: {
+            indexes: async () => exactExistingIndexes(),
+            find: () => ({ async *[Symbol.asyncIterator]() { } }),
+            createIndex: async () => { }
+        }
+    };
+    const devResult = await ensureFileIndexes({
+        FileModel: devFixture,
+        confirmedDatabaseName: "astu_dev",
+        confirmedClusterHost: "cluster.example.test",
+        configuredMongoUri: "mongodb+srv://cluster.example.test/astu_dev?retryWrites=true"
+    });
+    assert.deepEqual(devResult, ["file_storage_key_unique", "file_owner_created_lookup"]);
+
+    // 3. Explicit rejection of astu_batch1_test
+    await assert.rejects(
+        ensureFileIndexes({
+            FileModel: expressFixture.model,
+            confirmedDatabaseName: "astu_batch1_test",
+            confirmedClusterHost: "cluster.example.test",
+            configuredMongoUri: "mongodb+srv://cluster.example.test/astu_batch1_test?retryWrites=true"
+        }),
+        (err) => {
+            assert.equal(err.name, "FileIndexSetupError");
+            assert.match(err.message, /express or astu_dev/);
+            return true;
+        }
+    );
+
+    // 4. Rejection of arbitrary database names
+    await assert.rejects(
+        ensureFileIndexes({
+            FileModel: expressFixture.model,
+            confirmedDatabaseName: "arbitrary_db",
+            confirmedClusterHost: "cluster.example.test",
+            configuredMongoUri: "mongodb+srv://cluster.example.test/arbitrary_db?retryWrites=true"
+        }),
+        (err) => {
+            assert.equal(err.name, "FileIndexSetupError");
+            assert.match(err.message, /express, astu_dev/);
+            return true;
+        }
+    );
+
+    // 5. Missing and mismatched confirmation arguments
+    assert.throws(() => parseConfirmedTarget([
+        "--database", "express", "--confirm-database", "astu_dev",
+        "--cluster-host", "cluster.example.test", "--confirm-cluster-host", "cluster.example.test"
+    ]), (err) => err.name === "FileIndexSetupError");
+    assert.throws(() => parseConfirmedTarget([
+        "--database", "express",
+        "--cluster-host", "cluster.example.test", "--confirm-cluster-host", "cluster.example.test"
+    ]), (err) => err.name === "FileIndexSetupError");
+    assert.throws(() => parseConfirmedTarget([
+        "--database", "express", "--confirm-database", "express",
+        "--cluster-host", "cluster.example.test"
+    ]), (err) => err.name === "FileIndexSetupError");
+
+    // 6. URI database and host mismatches
+    await assert.rejects(
+        ensureFileIndexes({
+            FileModel: expressFixture.model,
+            confirmedDatabaseName: "express",
+            confirmedClusterHost: "cluster.example.test",
+            configuredMongoUri: "mongodb+srv://cluster.example.test/astu_dev?retryWrites=true"
+        }),
+        /does not match the explicitly confirmed target/
+    );
+    await assert.rejects(
+        ensureFileIndexes({
+            FileModel: expressFixture.model,
+            confirmedDatabaseName: "express",
+            confirmedClusterHost: "cluster.example.test",
+            configuredMongoUri: "mongodb+srv://wrong-host.example.test/express?retryWrites=true"
+        }),
+        /does not match the explicitly confirmed target/
+    );
 });

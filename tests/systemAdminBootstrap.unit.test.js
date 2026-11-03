@@ -277,6 +277,25 @@ test("CLI confirmations, actor comparison, and TLS target validation fail closed
         "--cluster-host", "mongo.test.invalid", "--confirm-cluster-host", "mongo.test.invalid"];
     const valid = "mongodb+srv://user:password@mongo.test.invalid/express";
     assert.equal(validateApplicationTarget(targetArgs, valid).databaseName, "express");
+
+    const devTargetArgs = ["--database", "astu_dev", "--confirm-database", "astu_dev",
+        "--cluster-host", "mongo.test.invalid", "--confirm-cluster-host", "mongo.test.invalid"];
+    const validDevUri = "mongodb+srv://user:password@mongo.test.invalid/astu_dev";
+    assert.equal(validateApplicationTarget(devTargetArgs, validDevUri).databaseName, "astu_dev");
+
+    const testTargetArgs = ["--database", "astu_batch1_test", "--confirm-database", "astu_batch1_test",
+        "--cluster-host", "mongo.test.invalid", "--confirm-cluster-host", "mongo.test.invalid"];
+    assert.throws(() => validateApplicationTarget(testTargetArgs, "mongodb+srv://user:password@mongo.test.invalid/astu_batch1_test"), { code: "TARGET" });
+
+    const devArgs = flags(targetId, actorId);
+    devArgs[1] = "astu_dev";
+    devArgs[3] = "astu_dev";
+    assert.equal(parseArguments(devArgs).mode, "execute");
+
+    const testArgs = flags(targetId, actorId);
+    testArgs[1] = "astu_batch1_test";
+    testArgs[3] = "astu_batch1_test";
+    assert.throws(() => parseArguments(testArgs), { code: "ARGUMENTS" });
     for (const uri of [
         "mongodb://user:password@mongo.test.invalid/express",
         "mongodb+srv://user:password@mongo.test.invalid/other",

@@ -91,13 +91,15 @@ const withRunnerDependencies = async (connection, callback) => {
     const originalEnvironment = {
         testUri: process.env.ASTU_TEST_MONGODB_URI,
         testHost: process.env.ASTU_TEST_MONGODB_HOST,
-        applicationUri: process.env.MONGODB_URI
+        applicationUri: process.env.MONGODB_URI,
+        confirmDisposable: process.env.ASTU_CONFIRM_DISPOSABLE_TEST_DATABASE
     };
     const originalCreateConnection = mongoose.createConnection;
     let createConnectionCalls = 0;
     process.env.ASTU_TEST_MONGODB_URI = TEST_URI;
     process.env.ASTU_TEST_MONGODB_HOST = APP_HOST;
     process.env.MONGODB_URI = APP_URI;
+    process.env.ASTU_CONFIRM_DISPOSABLE_TEST_DATABASE = "1";
     mongoose.createConnection = () => {
         createConnectionCalls += 1;
         return connection;
@@ -109,7 +111,8 @@ const withRunnerDependencies = async (connection, callback) => {
         for (const [key, value] of [
             ["ASTU_TEST_MONGODB_URI", originalEnvironment.testUri],
             ["ASTU_TEST_MONGODB_HOST", originalEnvironment.testHost],
-            ["MONGODB_URI", originalEnvironment.applicationUri]
+            ["MONGODB_URI", originalEnvironment.applicationUri],
+            ["ASTU_CONFIRM_DISPOSABLE_TEST_DATABASE", originalEnvironment.confirmDisposable]
         ]) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
@@ -133,11 +136,23 @@ test("approved definitions exactly cover the imported schemas once", () => {
     );
 });
 
-test("application target requires matching express and host confirmations", () => {
+test("application target requires matching express or astu_dev and host confirmations", () => {
     const result = applicationSetup.validateApplicationTarget(APP_ARGS, APP_URI);
     assert.equal(result.databaseName, "express");
     assert.equal(result.clusterHost, APP_HOST);
     assert.equal(result.uri, APP_URI);
+
+    const devUri = `mongodb+srv://fixture-user:fixture-secret@${APP_HOST}/astu_dev?retryWrites=true`;
+    const devArgs = [
+        "--database", "astu_dev",
+        "--confirm-database", "astu_dev",
+        "--cluster-host", APP_HOST,
+        "--confirm-cluster-host", APP_HOST
+    ];
+    const devResult = applicationSetup.validateApplicationTarget(devArgs, devUri);
+    assert.equal(devResult.databaseName, "astu_dev");
+    assert.equal(devResult.clusterHost, APP_HOST);
+    assert.equal(devResult.uri, devUri);
 
     assert.throws(() => applicationSetup.validateApplicationTarget([
         "--database", "astu_batch1_test",

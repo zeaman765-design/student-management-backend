@@ -34,10 +34,21 @@ const ARGS = [
     "--confirm-cluster-host", HOST
 ];
 
-test("diagnostic target validation requires express and matching host confirmation", () => {
+test("diagnostic target validation requires express or astu_dev and matching host confirmation", () => {
     assert.deepEqual(diagnostic.validateDiagnosticTarget(ARGS, URI), {
         databaseName: "express",
         uri: URI
+    });
+    const devUri = `mongodb+srv://fixture-user:fixture-password@${HOST}/astu_dev?retryWrites=true`;
+    const devArgs = [
+        "--database", "astu_dev",
+        "--confirm-database", "astu_dev",
+        "--cluster-host", HOST,
+        "--confirm-cluster-host", HOST
+    ];
+    assert.deepEqual(diagnostic.validateDiagnosticTarget(devArgs, devUri), {
+        databaseName: "astu_dev",
+        uri: devUri
     });
     assert.throws(() => diagnostic.validateDiagnosticTarget([
         "--database", "astu_batch1_test",

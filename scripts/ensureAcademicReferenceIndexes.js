@@ -73,7 +73,7 @@ const runSetup = async (args = process.argv.slice(2)) => {
     try {
         confirmedTarget = getConfirmedTarget(args);
     } catch (_) {
-        fail("Matching express database and cluster-host confirmations are required.");
+        fail("Matching approved application database and cluster-host confirmations are required.");
     }
 
     // config/db.js loads the normal application environment but does not connect.

@@ -133,8 +133,8 @@ test("Batch 1 integration tests on disposable ASTU replica set", async (t) => {
 
     assertSafeConnection();
     const hello = await mongoose.connection.db.admin().command({ hello: 1 });
-    assert.ok((typeof hello.setName === "string" && hello.setName.length > 0) || hello.msg === "isdbgrid",
-        "Integration tests require a replica-set or sharded topology");
+    assert.ok(typeof hello.setName === "string" && hello.setName.length > 0,
+        "Integration tests require a replica-set topology");
     assert.ok(Number.isFinite(hello.logicalSessionTimeoutMinutes),
         "Integration tests require MongoDB sessions for transaction support");
     assert.ok(Number.isInteger(hello.maxWireVersion) && hello.maxWireVersion >= 7,

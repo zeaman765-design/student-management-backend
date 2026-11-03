@@ -16,8 +16,11 @@ const {
 } = require("../scripts/ensureFileIndexes");
 const securityReadiness = require("./securityReadiness");
 const { createPermissionService } = require("./permissionService");
+const {
+    APPROVED_APPLICATION_DATABASES,
+    assertApprovedApplicationDatabase
+} = require("../config/applicationDatabaseTarget");
 
-const DATABASE_NAME = "express";
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 const MODEL_SOURCES = Object.freeze([
     Object.freeze({ modelName: "User", modulePath: "../models/User", collectionName: "users" }),
@@ -98,10 +101,10 @@ const parseArguments = (args) => {
     let confirmedTarget;
     try {
         confirmedTarget = parseConfirmedTarget(targetArgs);
+        assertApprovedApplicationDatabase(confirmedTarget.databaseName);
     } catch (_) {
         fail("ARGUMENTS");
     }
-    if (confirmedTarget.databaseName !== DATABASE_NAME) fail("ARGUMENTS");
 
     const targetUserId = values["--user-id"];
     const confirmedUserId = values["--confirm-user-id"];
@@ -170,7 +173,7 @@ const validateApplicationTarget = (targetArgs, configuredUri) => {
     let parsed;
     try {
         target = parseConfirmedTarget(targetArgs);
-        if (target.databaseName !== DATABASE_NAME) fail("TARGET");
+        assertApprovedApplicationDatabase(target.databaseName);
         validateMongoUri(configuredUri);
         configured = parseConfiguredMongoTarget(configuredUri);
         parsed = new URL(configuredUri);
@@ -184,11 +187,11 @@ const validateApplicationTarget = (targetArgs, configuredUri) => {
     } catch (_) {
         fail("TARGET");
     }
-    if (parsed.hash !== "" || configured.databaseName !== DATABASE_NAME ||
+    if (parsed.hash !== "" || configured.databaseName !== target.databaseName ||
         configured.clusterHost !== confirmedHost) {
         fail("TARGET");
     }
-    return Object.freeze({ databaseName: DATABASE_NAME, clusterHost: confirmedHost });
+    return Object.freeze({ databaseName: target.databaseName, clusterHost: confirmedHost });
 };
 
 const validateActorConfirmation = (parsedArgs, bootstrapConfig) => {
@@ -496,7 +499,7 @@ const runSystemAdminBootstrap = async (args = process.argv.slice(2)) => {
             autoCreate: false,
             tls: true
         });
-        if (connection.name !== DATABASE_NAME || connection.db?.databaseName !== DATABASE_NAME ||
+        if (connection.name !== validatedTarget.databaseName || connection.db?.databaseName !== validatedTarget.databaseName ||
             connection.readyState !== 1) fail("CONNECTED_TARGET_INVALID");
         connectionValidated = true;
 

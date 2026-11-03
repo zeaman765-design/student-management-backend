@@ -10,6 +10,7 @@ const Permission = require("../../models/Permission");
 const Program = require("../../models/Program");
 const Role = require("../../models/Role");
 const RolePermission = require("../../models/RolePermission");
+const Section = require("../../models/Section");
 const Student = require("../../models/student");
 const StudentVerification = require("../../models/StudentVerification");
 const User = require("../../models/User");
@@ -22,6 +23,7 @@ const EXPECTED_DATABASE = "astu_batch1_test";
 const getTestCollections = () => new Map([
     ["User", User],
     ["Student", Student],
+    ["Section", Section],
     ["AcademicYear", AcademicYear],
     ["Class", Class],
     ["OrganizationalUnit", OrganizationalUnit],
@@ -55,6 +57,9 @@ const getApprovedTestHost = () => {
 };
 
 const validateTestUri = () => {
+    if (process.env.ASTU_CONFIRM_DISPOSABLE_TEST_DATABASE !== "1") {
+        throw new Error("ASTU_CONFIRM_DISPOSABLE_TEST_DATABASE=1 is required to authorize test execution against the target database");
+    }
     const uri = process.env.ASTU_TEST_MONGODB_URI;
     if (typeof uri !== "string") {
         throw new Error("ASTU_TEST_MONGODB_URI is required");
@@ -142,9 +147,8 @@ const connectTestDatabase = async () => {
         assertSafeConnection();
         const hello = await mongoose.connection.db.admin().command({ hello: 1 });
         const hasReplicaSet = typeof hello.setName === "string" && hello.setName.length > 0;
-        const isShardedCluster = hello.msg === "isdbgrid";
-        assert.ok(hasReplicaSet || isShardedCluster,
-            "Refusing to run unless MongoDB reports a replica-set or sharded topology");
+        assert.ok(hasReplicaSet,
+            "Refusing to run unless MongoDB reports a replica-set topology");
         assert.ok(Number.isFinite(hello.logicalSessionTimeoutMinutes),
             "Refusing to run unless MongoDB sessions are available for transactions");
         assert.ok(Number.isInteger(hello.maxWireVersion) && hello.maxWireVersion >= 7,
@@ -176,8 +180,8 @@ const cleanupTestRecords = async () => {
     assertSafeConnection();
     const testCollections = getTestCollections();
     const cleanupOrder = [
-    "StudentVerification", "LecturerInvitation", "AuditLog", "File", "UserRole",
-        "RolePermission", "Permission", "Role", "Student", "Class",
+        "StudentVerification", "LecturerInvitation", "AuditLog", "File", "UserRole",
+        "RolePermission", "Permission", "Role", "Student", "Section", "Class",
         "Program", "Department", "OrganizationalUnit", "AcademicYear", "User"
     ];
     for (const modelName of cleanupOrder) {

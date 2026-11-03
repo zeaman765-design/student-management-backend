@@ -170,6 +170,12 @@ const validateTarget = ({ FileModel, confirmedDatabaseName, confirmedClusterHost
         !/^[A-Za-z0-9_-]{1,63}$/.test(confirmedDatabaseName)) {
         throw new FileIndexSetupError("An explicit valid database target is required.");
     }
+    try {
+        const { assertApprovedApplicationDatabase } = require("../config/applicationDatabaseTarget");
+        assertApprovedApplicationDatabase(confirmedDatabaseName);
+    } catch (err) {
+        throw new FileIndexSetupError(err.message);
+    }
     const targetMatches = compareConfiguredMongoTarget({ configuredMongoUri, confirmedDatabaseName, confirmedClusterHost });
     if (!targetMatches.databaseNameMatches || !targetMatches.clusterHostMatches) {
         throw new FileIndexSetupError("Configured MongoDB target does not match the explicitly confirmed target.", targetMatches);
@@ -318,6 +324,12 @@ const parseConfirmedTarget = (args) => {
 
 const runManually = async (args = process.argv.slice(2)) => {
     const { databaseName: confirmedDatabaseName, clusterHost: confirmedClusterHost } = parseConfirmedTarget(args);
+    try {
+        const { assertApprovedApplicationDatabase } = require("../config/applicationDatabaseTarget");
+        assertApprovedApplicationDatabase(confirmedDatabaseName);
+    } catch (err) {
+        throw new FileIndexSetupError(err.message);
+    }
     // Imports that can load environment configuration or connect are deferred
     // until this file is directly executed by an operator.
     const { createConnectDB } = require("../config/db");
