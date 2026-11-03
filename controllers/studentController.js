@@ -1,6 +1,7 @@
 const studentModel = require("../models/student");
 const Class = require("../models/Class");
 const Section = require("../models/Section");
+const StudentVerification = require("../models/StudentVerification");
 const { buildStudentReadFilter } = require("../services/studentRecordAccess");
 const { getValidationErrorMessage } = require("../services/safeErrorMessages");
 const {
@@ -161,8 +162,15 @@ const getAllStudents = async (req, res, next) => {
 };
 const getStudentById = async (req, res, next) => {
     try {
+        const studentId = req.params?.id;
+        if (!/^[0-9a-fA-F]{24}$/.test(studentId)) {
+            return res.status(400).json({
+                message: "Invalid student ID"
+            });
+        }
+
         const isOwnRead = req.requiredPermission === "students:read:own";
-        const filter = buildStudentReadFilter({ studentId: req.params.id, userId: req.user._id, ownOnly: isOwnRead });
+        const filter = buildStudentReadFilter({ studentId, userId: req.user._id, ownOnly: isOwnRead });
         const student = await studentModel.findOne(filter)
             .populate("class", "name")
             .populate("section", "name capacity");
@@ -492,12 +500,36 @@ const updateStudent = async (req, res, next) => {
 
 const deleteStudent = async (req, res, next) => {
     const studentId = req.params.id;
+    if (!/^[0-9a-fA-F]{24}$/.test(studentId)) {
+        return res.status(400).json({ message: "Invalid student ID" });
+    }
     let deletedStudent;
     try {
         const transactionResult = await runAuditedTransaction({
             connection: studentModel.db,
             mutate: async (session) => {
-                const record = await studentModel.findByIdAndDelete(studentId, { session });
+                const existingStudent = await studentModel.findById(studentId).session(session);
+                if (!existingStudent) {
+                    throw makeError(404, "Student not found");
+                }
+
+                if (existingStudent.linkedUser || existingStudent.identityVerifiedAt || existingStudent.identityVerifiedBy) {
+                    throw makeError(409, "Cannot delete student with an active linked user account or verified identity");
+                }
+
+                if (existingStudent.section) {
+                    const sectionRecord = await Section.findById(existingStudent.section).session(session);
+                    if (sectionRecord) {
+                        const locked = await Section.acquireReferenceLock(sectionRecord._id, session);
+                        if (!locked) {
+                            throw makeError(404, "Section not found");
+                        }
+                    }
+                }
+
+                await StudentVerification.deleteMany({ student: existingStudent._id }, { session });
+
+                const record = await studentModel.findByIdAndDelete(existingStudent._id, { session });
                 if (!record) throw makeError(404, "Student not found");
                 deletedStudent = record;
                 return record;
@@ -514,6 +546,9 @@ const deleteStudent = async (req, res, next) => {
         req.auditRecorded = true;
         return res.status(200).json({ message: "Student deleted successfully" });
     } catch (error) {
+        if (error.statusCode === 400 || error.statusCode === 404 || error.statusCode === 409) {
+            return res.status(error.statusCode).json({ message: error.message });
+        }
         const outcome = getAuditedTransactionOutcome(error);
         if (outcome === TRANSACTION_OUTCOMES.COMMITTED && deletedStudent) {
             // The helper reports this only when commit succeeded but closing
@@ -536,6 +571,9 @@ const deleteStudent = async (req, res, next) => {
         if (isTransactionUnsupported(error)) {
             error.statusCode = 503;
             error.message = "Deleting a student safely requires MongoDB transaction support (a replica set).";
+        } else if (isTransactionConflict(error)) {
+            error.statusCode = 409;
+            error.message = "The student record or assigned section changed during deletion. Please retry the request.";
         }
         return next(error);
     }

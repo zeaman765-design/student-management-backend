@@ -412,6 +412,7 @@ test("section update successfully updates name and capacity and writes audit log
         })),
         replace(Section, "acquireReferenceLock", async () => true),
         replace(Section, "findOne", () => ({ session: async () => null })),
+        replace(Student, "countDocuments", () => ({ session: async () => 0 })),
         replace(Section, "findByIdAndUpdate", async () => updatedData),
         replace(AuditLog, "create", async (docs) => {
             auditCreated = docs;
@@ -461,6 +462,7 @@ test("section update preserves existing student relationships when only name or 
         })),
         replace(Section, "acquireReferenceLock", async () => true),
         replace(Section, "findOne", () => ({ session: async () => null })),
+        replace(Student, "countDocuments", () => ({ session: async () => 0 })),
         replace(Student, "findOne", () => {
             studentCheckCalled = true;
             return { session: async () => ({ _id: "student-1", section: sectionId }) };
@@ -482,6 +484,211 @@ test("section update preserves existing student relationships when only name or 
         assert.equal(res.body.capacity, 45);
         // Student assignment is preserved; assigned students do not block renaming or capacity changes
         assert.equal(studentCheckCalled, false, "Student check is only required when parent class is changed");
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
+// ── 6b. Section Capacity Invariant Enforcement ───────────────────────────────
+
+test("section update rejects reducing capacity below current enrollment count with 409", async () => {
+    const sectionId = new mongoose.Types.ObjectId();
+    const classId = new mongoose.Types.ObjectId();
+    const actorId = new mongoose.Types.ObjectId();
+    const existingSection = { _id: sectionId, name: "Section A", class: classId, capacity: 40 };
+
+    let countQuery = null;
+    let countSession = null;
+    const session = makeMockSession();
+    const restores = [
+        replace(Section.db, "startSession", async () => session),
+        replace(Section, "findById", () => ({ session: async () => existingSection })),
+        replace(Section, "acquireReferenceLock", async () => true),
+        replace(Student, "countDocuments", (query) => {
+            countQuery = query;
+            return {
+                session: async (s) => {
+                    countSession = s;
+                    return 25;
+                }
+            };
+        }),
+        replace(AuditLog, "create", async (docs) => docs)
+    ];
+
+    try {
+        const res = makeResponse();
+        await updateSection({
+            params: { id: sectionId.toHexString() },
+            body: { capacity: 20 },
+            user: { _id: actorId }
+        }, res, () => { });
+
+        assert.equal(res.statusCode, 409);
+        assert.deepEqual(res.body, {
+            message: "Cannot reduce section capacity to 20 because 25 students are currently enrolled"
+        });
+        assert.deepEqual(countQuery, { section: sectionId });
+        assert.equal(countSession, session);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
+test("section update allows reducing capacity to exactly the current enrollment count", async () => {
+    const sectionId = new mongoose.Types.ObjectId();
+    const classId = new mongoose.Types.ObjectId();
+    const actorId = new mongoose.Types.ObjectId();
+    const existingSection = { _id: sectionId, name: "Section A", class: classId, capacity: 40 };
+    const updatedData = { ...existingSection, capacity: 25 };
+
+    const session = makeMockSession();
+    const restores = [
+        replace(Section.db, "startSession", async () => session),
+        replace(Section, "findById", () => ({
+            session: async () => existingSection,
+            populate: () => ({ populate: async () => updatedData })
+        })),
+        replace(Section, "acquireReferenceLock", async () => true),
+        replace(Student, "countDocuments", () => ({
+            session: async () => 25
+        })),
+        replace(Section, "findOne", () => ({ session: async () => null })),
+        replace(Section, "findByIdAndUpdate", async () => updatedData),
+        replace(AuditLog, "create", async (docs) => docs)
+    ];
+
+    try {
+        const res = makeResponse();
+        await updateSection({
+            params: { id: sectionId.toHexString() },
+            body: { capacity: 25 },
+            user: { _id: actorId }
+        }, res, () => { });
+
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.capacity, 25);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
+test("section update allows reducing capacity to a value above current enrollment", async () => {
+    const sectionId = new mongoose.Types.ObjectId();
+    const classId = new mongoose.Types.ObjectId();
+    const actorId = new mongoose.Types.ObjectId();
+    const existingSection = { _id: sectionId, name: "Section A", class: classId, capacity: 40 };
+    const updatedData = { ...existingSection, capacity: 30 };
+
+    const session = makeMockSession();
+    const restores = [
+        replace(Section.db, "startSession", async () => session),
+        replace(Section, "findById", () => ({
+            session: async () => existingSection,
+            populate: () => ({ populate: async () => updatedData })
+        })),
+        replace(Section, "acquireReferenceLock", async () => true),
+        replace(Student, "countDocuments", () => ({
+            session: async () => 20
+        })),
+        replace(Section, "findOne", () => ({ session: async () => null })),
+        replace(Section, "findByIdAndUpdate", async () => updatedData),
+        replace(AuditLog, "create", async (docs) => docs)
+    ];
+
+    try {
+        const res = makeResponse();
+        await updateSection({
+            params: { id: sectionId.toHexString() },
+            body: { capacity: 30 },
+            user: { _id: actorId }
+        }, res, () => { });
+
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.capacity, 30);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
+test("section update allows increasing capacity", async () => {
+    const sectionId = new mongoose.Types.ObjectId();
+    const classId = new mongoose.Types.ObjectId();
+    const actorId = new mongoose.Types.ObjectId();
+    const existingSection = { _id: sectionId, name: "Section A", class: classId, capacity: 40 };
+    const updatedData = { ...existingSection, capacity: 60 };
+
+    const session = makeMockSession();
+    const restores = [
+        replace(Section.db, "startSession", async () => session),
+        replace(Section, "findById", () => ({
+            session: async () => existingSection,
+            populate: () => ({ populate: async () => updatedData })
+        })),
+        replace(Section, "acquireReferenceLock", async () => true),
+        replace(Student, "countDocuments", () => ({
+            session: async () => 35
+        })),
+        replace(Section, "findOne", () => ({ session: async () => null })),
+        replace(Section, "findByIdAndUpdate", async () => updatedData),
+        replace(AuditLog, "create", async (docs) => docs)
+    ];
+
+    try {
+        const res = makeResponse();
+        await updateSection({
+            params: { id: sectionId.toHexString() },
+            body: { capacity: 60 },
+            user: { _id: actorId }
+        }, res, () => { });
+
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.capacity, 60);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
+test("section update verifies lock is acquired before enrollment count check and session is used", async () => {
+    const sectionId = new mongoose.Types.ObjectId();
+    const classId = new mongoose.Types.ObjectId();
+    const actorId = new mongoose.Types.ObjectId();
+    const existingSection = { _id: sectionId, name: "Section A", class: classId, capacity: 40 };
+
+    const executionOrder = [];
+    let passedSession = null;
+    const session = makeMockSession();
+    const restores = [
+        replace(Section.db, "startSession", async () => session),
+        replace(Section, "findById", () => ({ session: async () => existingSection })),
+        replace(Section, "acquireReferenceLock", async () => {
+            executionOrder.push("lock");
+            return true;
+        }),
+        replace(Student, "countDocuments", (query) => {
+            assert.deepEqual(query, { section: sectionId });
+            return {
+                session: async (s) => {
+                    passedSession = s;
+                    executionOrder.push("count");
+                    return 30;
+                }
+            };
+        }),
+        replace(AuditLog, "create", async (docs) => docs)
+    ];
+
+    try {
+        const res = makeResponse();
+        await updateSection({
+            params: { id: sectionId.toHexString() },
+            body: { capacity: 15 },
+            user: { _id: actorId }
+        }, res, () => { });
+
+        assert.equal(res.statusCode, 409);
+        assert.deepEqual(executionOrder, ["lock", "count"]);
+        assert.equal(passedSession, session);
     } finally {
         restores.forEach((r) => r());
     }

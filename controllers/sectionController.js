@@ -319,6 +319,18 @@ const updateSection = async (req, res, next) => {
                     throw makeError(404, "Section not found");
                 }
 
+                if (updates.capacity !== undefined) {
+                    const currentEnrolledCount = await Student.countDocuments({
+                        section: existingSection._id
+                    }).session(session);
+                    if (updates.capacity < currentEnrolledCount) {
+                        throw makeError(
+                            409,
+                            `Cannot reduce section capacity to ${updates.capacity} because ${currentEnrolledCount} students are currently enrolled`
+                        );
+                    }
+                }
+
                 if (isClassChanging) {
                     const assignedStudent = await Student.findOne({ section: existingSection._id }).session(session);
                     if (assignedStudent) {

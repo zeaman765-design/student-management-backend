@@ -2,6 +2,8 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const mongoose = require("mongoose");
 const Student = require("../models/student");
+const Section = require("../models/Section");
+const StudentVerification = require("../models/StudentVerification");
 const AuditLog = require("../models/AuditLog");
 const studentController = require("../controllers/studentController");
 const studentRouter = require("../routes/studentRoute");
@@ -22,7 +24,15 @@ const makeResponse = () => ({
     json(body) { this.body = body; return this; }
 });
 
-const makeHarness = ({ auditError, commitError, endError, missingStudent = false } = {}) => {
+const makeHarness = ({
+    auditError,
+    commitError,
+    endError,
+    missingStudent = false,
+    studentData = {},
+    sectionRecord,
+    sectionLockOutcome = true
+} = {}) => {
     const events = [];
     const studentId = new mongoose.Types.ObjectId();
     const actorId = new mongoose.Types.ObjectId();
@@ -38,18 +48,49 @@ const makeHarness = ({ auditError, commitError, endError, missingStudent = false
             if (endError) throw endError;
         }
     };
-    const record = { _id: studentId, name: "Private student record" };
+    const record = { _id: studentId, name: "Private student record", ...studentData };
     let auditCalls = 0;
     let auditEvent;
     let deleteOptions;
+    let verificationDeleteOptions;
+    let verificationDeleteFilter;
+    let sectionLockCalls = [];
+
     const restore = [
         replace(Student.db, "startSession", async () => session),
+        replace(Student, "findById", (id) => ({
+            session: async (sess) => {
+                assert.equal(sess, session);
+                assert.equal(String(id), studentId.toString());
+                return missingStudent ? null : record;
+            }
+        })),
         replace(Student, "findByIdAndDelete", async (id, options) => {
             events.push("delete");
             assert.equal(String(id), studentId.toString());
             deleteOptions = options;
             assert.equal(options.session, session);
             return missingStudent ? null : record;
+        }),
+        replace(Section, "findById", (id) => ({
+            session: async (sess) => {
+                assert.equal(sess, session);
+                if (sectionRecord !== undefined) return sectionRecord;
+                return { _id: id };
+            }
+        })),
+        replace(Section, "acquireReferenceLock", async (id, sess) => {
+            events.push("sectionLock");
+            assert.equal(sess, session);
+            sectionLockCalls.push(String(id));
+            return sectionLockOutcome;
+        }),
+        replace(StudentVerification, "deleteMany", async (filter, options) => {
+            events.push("deleteVerifications");
+            assert.equal(options.session, session);
+            verificationDeleteOptions = options;
+            verificationDeleteFilter = filter;
+            return { deletedCount: 1 };
         }),
         replace(AuditLog, "create", async (documents, options) => {
             events.push("audit");
@@ -70,13 +111,16 @@ const makeHarness = ({ auditError, commitError, endError, missingStudent = false
         get auditCalls() { return auditCalls; },
         get auditEvent() { return auditEvent; },
         get deleteOptions() { return deleteOptions; },
+        get verificationDeleteOptions() { return verificationDeleteOptions; },
+        get verificationDeleteFilter() { return verificationDeleteFilter; },
+        get sectionLockCalls() { return sectionLockCalls; },
         restore() { restore.reverse().forEach((undo) => undo()); }
     };
 };
 
-const runController = async (harness, { throughRouteWrapper = false } = {}) => {
+const runController = async (harness, { throughRouteWrapper = false, customId } = {}) => {
     const req = {
-        params: { id: harness.studentId.toString() },
+        params: { id: customId !== undefined ? customId : harness.studentId.toString() },
         user: { _id: harness.actorId }
     };
     const res = makeResponse();
@@ -99,13 +143,98 @@ test("Student deletion and approved audit event commit with the same session", a
         assert.equal(res.statusCode, 200);
         assert.deepEqual(res.body, { message: "Student deleted successfully" });
         assert.equal(harness.deleteOptions.session, harness.session);
-        assert.deepEqual(harness.events, ["start", "delete", "audit", "commit", "end"]);
+        assert.deepEqual(harness.events, ["start", "deleteVerifications", "delete", "audit", "commit", "end"]);
         assert.equal(harness.auditEvent.actor.toString(), harness.actorId.toString());
         assert.equal(harness.auditEvent.action, "student.delete");
         assert.equal(harness.auditEvent.targetType, "Student");
         assert.equal(harness.auditEvent.targetId, harness.studentId.toString());
         assert.equal(harness.auditEvent.outcome, "success");
         assert.equal(req.auditRecorded, true);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion validates student ID format and rejects invalid ID with 400", async () => {
+    const harness = makeHarness();
+    try {
+        const { res, forwarded } = await runController(harness, { customId: "not-a-valid-24-hex-id" });
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 400);
+        assert.deepEqual(res.body, { message: "Invalid student ID" });
+        assert.equal(harness.events.length, 0);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion returns 404 when student does not exist", async () => {
+    const harness = makeHarness({ missingStudent: true });
+    try {
+        const { res, forwarded } = await runController(harness);
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 404);
+        assert.deepEqual(res.body, { message: "Student not found" });
+        assert.equal(harness.events.includes("abort"), true);
+        assert.equal(harness.events.includes("commit"), false);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion rejects deleting student with linkedUser with 409", async () => {
+    const linkedUserId = new mongoose.Types.ObjectId();
+    const harness = makeHarness({ studentData: { linkedUser: linkedUserId } });
+    try {
+        const { res, forwarded } = await runController(harness);
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 409);
+        assert.match(res.body.message, /linked user account or verified identity/i);
+        assert.equal(harness.events.includes("abort"), true);
+        assert.equal(harness.events.includes("delete"), false);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion rejects deleting student with identityVerifiedAt with 409", async () => {
+    const harness = makeHarness({ studentData: { identityVerifiedAt: new Date() } });
+    try {
+        const { res, forwarded } = await runController(harness);
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 409);
+        assert.match(res.body.message, /linked user account or verified identity/i);
+        assert.equal(harness.events.includes("abort"), true);
+        assert.equal(harness.events.includes("delete"), false);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion rejects deleting student with identityVerifiedBy with 409", async () => {
+    const adminId = new mongoose.Types.ObjectId();
+    const harness = makeHarness({ studentData: { identityVerifiedBy: adminId } });
+    try {
+        const { res, forwarded } = await runController(harness);
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 409);
+        assert.match(res.body.message, /linked user account or verified identity/i);
+        assert.equal(harness.events.includes("abort"), true);
+        assert.equal(harness.events.includes("delete"), false);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion acquires Section reference lock when student belongs to a section", async () => {
+    const sectionId = new mongoose.Types.ObjectId();
+    const harness = makeHarness({ studentData: { section: sectionId } });
+    try {
+        const { res, forwarded } = await runController(harness);
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 200);
+        assert.equal(harness.sectionLockCalls.length, 1);
+        assert.equal(harness.sectionLockCalls[0], sectionId.toString());
+        assert.deepEqual(harness.events, ["start", "sectionLock", "deleteVerifications", "delete", "audit", "commit", "end"]);
+    } finally { harness.restore(); }
+});
+
+test("Student deletion removes pending StudentVerification challenges with session", async () => {
+    const harness = makeHarness();
+    try {
+        const { res, forwarded } = await runController(harness);
+        assert.deepEqual(forwarded, []);
+        assert.equal(res.statusCode, 200);
+        assert.equal(harness.verificationDeleteOptions.session, harness.session);
+        assert.equal(harness.verificationDeleteFilter.student.toString(), harness.studentId.toString());
     } finally { harness.restore(); }
 });
 
@@ -152,7 +281,7 @@ test("post-commit session cleanup failure still reports the committed deletion",
         assert.equal(res.statusCode, 200);
         assert.deepEqual(res.body, { message: "Student deleted successfully" });
         assert.equal(req.auditRecorded, true);
-        assert.deepEqual(harness.events, ["start", "delete", "audit", "commit", "end"]);
+        assert.deepEqual(harness.events, ["start", "deleteVerifications", "delete", "audit", "commit", "end"]);
     } finally {
         console.error = originalError;
         harness.restore();
