@@ -28,7 +28,7 @@ router.post("/:id/verification/challenge", protect, verificationChallengeLimiter
 
 router.get("/", protect, requirePermission("students:read:any"), getAllStudents);
 
-router.get("/:id", protect, requireAnyPermission(["students:read:own", "students:read:any"]), getStudentById);
+router.get("/:id", protect, requireAnyPermission(["students:read:any", "students:read:own"]), getStudentById);
 
 router.post("/", protect, requirePermission("students:create"), auditSuccessfulMutation("student.create", "Student")(createStudent));
 

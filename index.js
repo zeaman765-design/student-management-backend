@@ -3,8 +3,14 @@ dotenv.config();
 
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const { createCorsOriginCallback, validateRuntimeEnvironment } = require('./config/runtimeConfig');
 const app = express();
+app.disable('x-powered-by');
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false
+}));
 app.use(cors({
     origin: createCorsOriginCallback()
 }));
