@@ -139,13 +139,15 @@ test("lecturer and academic staff receive no data permission before assignment s
 test("upload permission gate is placed before the file-writing middleware", () => {
     const router = require("../routes/userRoute");
     const { preparePrivateStaging, receiveSingleUpload } = require("../middleware/uploadMiddleware");
+    const { fileUploadLimiter } = require("../middleware/ratelimiterMiddlware");
     const protect = require("../middleware/authMiddleware");
     const route = router.stack.find((layer) => layer.route && layer.route.path === "/upload").route;
     const handlers = route.stack.map((layer) => layer.handle);
     assert.equal(handlers[0], protect);
     assert.equal(handlers[1].permissionKey, "files:upload:manage");
-    assert.equal(handlers[2], preparePrivateStaging);
-    assert.equal(handlers[3], receiveSingleUpload);
+    assert.equal(handlers[2], fileUploadLimiter);
+    assert.equal(handlers[3], preparePrivateStaging);
+    assert.equal(handlers[4], receiveSingleUpload);
     assert.ok(handlers.indexOf(preparePrivateStaging) > 1);
     assert.ok(handlers.indexOf(receiveSingleUpload) > handlers.indexOf(preparePrivateStaging));
 });

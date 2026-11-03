@@ -11,6 +11,7 @@ const {
     isUploadDeploymentEnabled,
     receiveSingleUpload
 } = require("../middleware/uploadMiddleware");
+const { fileUploadLimiter } = require("../middleware/ratelimiterMiddlware");
 const protect = require("../middleware/authMiddleware");
 const { requirePermission } = require("../middleware/permissionMiddleware");
 const userRouter = require("../routes/userRoute");
@@ -212,8 +213,9 @@ test("upload route requires authentication and permission before staging or Mult
     const handlers = uploadRoute.stack.map((layer) => layer.handle);
     assert.equal(handlers[0], protect);
     assert.equal(handlers[1].permissionKey, "files:upload:manage");
-    assert.equal(handlers[2].name, preparePrivateStaging.name);
-    assert.equal(handlers[3].name, receiveSingleUpload.name);
+    assert.equal(handlers[2], fileUploadLimiter);
+    assert.equal(handlers[3].name, preparePrivateStaging.name);
+    assert.equal(handlers[4].name, receiveSingleUpload.name);
 });
 
 test("controller stores an opaque key and returns only safe public File fields", async () => {
