@@ -11,8 +11,20 @@ const {
     updateStudent,
     deleteStudent
 } = require("../controllers/studentController");
+const {
+    issueChallenge,
+    verifyChallenge
+} = require("../controllers/studentVerificationController");
+const {
+    verificationVerifyLimiter,
+    verificationChallengeLimiter
+} = require("../middleware/ratelimiterMiddlware");
 
 const router = express.Router();
+
+// Domain-gated verification endpoints behind protect
+router.post("/verification/verify", protect, verificationVerifyLimiter, verifyChallenge);
+router.post("/:id/verification/challenge", protect, verificationChallengeLimiter, issueChallenge);
 
 router.get("/", protect, requirePermission("students:read:any"), getAllStudents);
 

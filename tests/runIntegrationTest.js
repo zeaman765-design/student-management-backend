@@ -9,6 +9,14 @@ const TARGETS = Object.freeze({
     "user-deletion": {
         testFile: "userDeletionLastAdmin.integration.test.js",
         optInFlag: "ASTU_RUN_USER_DELETION_INTEGRATION"
+    },
+    "student-lifecycle": {
+        testFile: "studentLifecycle.integration.test.js",
+        optInFlag: "ASTU_RUN_STUDENT_LIFECYCLE_INTEGRATION"
+    },
+    "student-verification": {
+        testFile: "studentVerification.integration.test.js",
+        optInFlag: "ASTU_RUN_STUDENT_VERIFICATION_INTEGRATION"
     }
 });
 
