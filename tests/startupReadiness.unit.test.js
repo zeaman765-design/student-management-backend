@@ -223,3 +223,55 @@ test("AcademicYear read-only index readiness resets flags and never creates inde
         assert.equal(fake.currentYearIndexReady, false);
     });
 });
+
+test("startServer binds to PORT supplied through the environment", async () => {
+    let capturedPort;
+    const events = [];
+    await startServer(dependencies(events, {
+        environment: {
+            MONGODB_URI: "mongodb://127.0.0.1:27017/astu_offline_test",
+            JWT_SECRET: "ASTU-offline-test-secret-6e23ac1f72d0b53c9a",
+            NODE_ENV: "production",
+            PORT: "8080"
+        },
+        listen: (listenPort, callback) => {
+            capturedPort = listenPort;
+            callback?.();
+            return { listening: true };
+        }
+    }));
+    assert.equal(capturedPort, "8080");
+});
+
+test("startServer defaults to port 3000 when PORT is absent from environment", async () => {
+    let capturedPort;
+    const events = [];
+    await startServer(dependencies(events, {
+        environment: {
+            MONGODB_URI: "mongodb://127.0.0.1:27017/astu_offline_test",
+            JWT_SECRET: "ASTU-offline-test-secret-6e23ac1f72d0b53c9a",
+            NODE_ENV: "production"
+        },
+        listen: (listenPort, callback) => {
+            capturedPort = listenPort;
+            callback?.();
+            return { listening: true };
+        }
+    }));
+    assert.equal(capturedPort, 3000);
+});
+
+test("startServer accepts explicit port override in dependencies", async () => {
+    let capturedPort;
+    const events = [];
+    await startServer(dependencies(events, {
+        port: 5000,
+        listen: (listenPort, callback) => {
+            capturedPort = listenPort;
+            callback?.();
+            return { listening: true };
+        }
+    }));
+    assert.equal(capturedPort, 5000);
+});
+

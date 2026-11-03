@@ -14,7 +14,7 @@ app.use(helmet({
 app.use(cors({
     origin: createCorsOriginCallback()
 }));
-const port = 3000;
+const port = process.env.PORT || 3000;
 
 const connectDB = require('./config/db');
 const studentRoutes = require('./routes/studentRoute');
@@ -115,7 +115,11 @@ const startServer = async (dependencies = {}) => {
         throw error;
     }
 
-    const server = listen(port, () => logger.log(`Server is running on http://localhost:${port}`));
+    const listenPort = dependencies.port !== undefined
+        ? dependencies.port
+        : (environment.PORT || port);
+
+    const server = listen(listenPort, () => logger.log(`Server is running on http://localhost:${listenPort}`));
     if (server && typeof server.once === "function" && !server.listening) {
         await new Promise((resolve, reject) => {
             server.once("listening", () => resolve());
