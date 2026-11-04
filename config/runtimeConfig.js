@@ -97,6 +97,20 @@ const resolveTrustProxy = (environment = process.env) => {
     throw invalidConfiguration("ASTU_TRUST_PROXY must be a positive integer hop count (e.g. 1) or false");
 };
 
+const resolvePublicRegistration = (environment = process.env) => {
+    const value = environment.ENABLE_PUBLIC_REGISTRATION;
+    if (value === undefined || value === "") {
+        return environment.NODE_ENV === "production" ? false : true;
+    }
+    if (value === true || value === "true") {
+        return true;
+    }
+    if (value === false || value === "false") {
+        return false;
+    }
+    throw invalidConfiguration("ENABLE_PUBLIC_REGISTRATION must be 'true' or 'false'");
+};
+
 const FROM_EMAIL_PATTERN = /^(?:([^<>\r\n]+)\s+<([^\s@]+@[^\s@]+\.[^\s@]+)>|([^\s@]+@[^\s@]+\.[^\s@]+))$/;
 const RESEND_API_KEY_PATTERN = /^re_[A-Za-z0-9_]{16,}$/;
 
@@ -160,13 +174,15 @@ const validateRuntimeEnvironment = (environment = process.env) => {
     const allowedCorsOrigins = resolveAllowedCorsOrigins(environment);
     const trustProxy = resolveTrustProxy(environment);
     const resendConfig = resolveResendConfig(environment);
+    const publicRegistration = resolvePublicRegistration(environment);
     return Object.freeze({
         allowedCorsOrigins: Object.freeze(allowedCorsOrigins),
         trustProxy,
         emailDelivery: Object.freeze({
             configured: resendConfig.configured,
             fromEmail: resendConfig.fromEmail
-        })
+        }),
+        publicRegistration
     });
 };
 
@@ -180,5 +196,6 @@ module.exports = {
     createCorsOriginCallback,
     resolveTrustProxy,
     resolveResendConfig,
+    resolvePublicRegistration,
     validateRuntimeEnvironment
 };

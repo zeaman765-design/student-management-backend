@@ -8,6 +8,7 @@ const {
     createCorsOriginCallback,
     resolveTrustProxy,
     resolveResendConfig,
+    resolvePublicRegistration,
     validateRuntimeEnvironment
 } = require("../config/runtimeConfig");
 
@@ -61,10 +62,37 @@ test("runtime validation returns only non-secret configuration and rejects weak 
     assert.deepEqual(validated, {
         allowedCorsOrigins: [],
         trustProxy: false,
-        emailDelivery: { configured: false, fromEmail: null }
+        emailDelivery: { configured: false, fromEmail: null },
+        publicRegistration: false
     });
     assert.equal(JSON.stringify(validated).includes("JWT"), false);
     assert.equal(JSON.stringify(validated).includes("RESEND"), false);
+});
+
+test("public registration defaults to disabled in production and enabled in non-production", () => {
+    assert.equal(resolvePublicRegistration({ NODE_ENV: "production" }), false);
+    assert.equal(resolvePublicRegistration({ NODE_ENV: "production", ENABLE_PUBLIC_REGISTRATION: "" }), false);
+    assert.equal(resolvePublicRegistration({ NODE_ENV: "development" }), true);
+    assert.equal(resolvePublicRegistration({ NODE_ENV: "test" }), true);
+    assert.equal(resolvePublicRegistration({}), true);
+});
+
+test("public registration accepts explicit boolean and string values", () => {
+    assert.equal(resolvePublicRegistration({ ENABLE_PUBLIC_REGISTRATION: "true" }), true);
+    assert.equal(resolvePublicRegistration({ ENABLE_PUBLIC_REGISTRATION: true }), true);
+    assert.equal(resolvePublicRegistration({ ENABLE_PUBLIC_REGISTRATION: "false" }), false);
+    assert.equal(resolvePublicRegistration({ ENABLE_PUBLIC_REGISTRATION: false }), false);
+    assert.equal(resolvePublicRegistration({ NODE_ENV: "production", ENABLE_PUBLIC_REGISTRATION: "true" }), true);
+    assert.equal(resolvePublicRegistration({ NODE_ENV: "development", ENABLE_PUBLIC_REGISTRATION: "false" }), false);
+});
+
+test("public registration rejects non-boolean values and fails safely", () => {
+    for (const value of ["yes", "no", "1", "0", 1, 0, "enabled", "disabled", "null", {}, []]) {
+        assert.throws(
+            () => resolvePublicRegistration({ ENABLE_PUBLIC_REGISTRATION: value }),
+            (err) => err.name === "RuntimeConfigurationError" && err.message.includes("ENABLE_PUBLIC_REGISTRATION must be 'true' or 'false'")
+        );
+    }
 });
 
 test("trust proxy defaults to false and accepts explicit integer hop count", () => {

@@ -1,6 +1,7 @@
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const { resolvePublicRegistration } = require("../config/runtimeConfig");
 
 // bcrypt only considers the first 72 bytes of a password, so anything longer
 // would be silently truncated (two different passwords could authenticate the
@@ -26,9 +27,29 @@ const passwordMatches = async (bcryptModule, password, storedHash) => {
     }
 };
 
-const createAuthControllers = ({ UserModel = User, bcryptModule = bcrypt, jwtModule = jwt, secret = () => process.env.JWT_SECRET } = {}) => {
+const createAuthControllers = ({
+    UserModel = User,
+    bcryptModule = bcrypt,
+    jwtModule = jwt,
+    secret = () => process.env.JWT_SECRET,
+    isRegistrationEnabled = () => resolvePublicRegistration(process.env)
+} = {}) => {
     const register = async (req, res) => {
         try {
+            let registrationOpen = false;
+            try {
+                registrationOpen = typeof isRegistrationEnabled === "function"
+                    ? isRegistrationEnabled() === true
+                    : isRegistrationEnabled === true;
+            } catch (_) {
+                registrationOpen = false;
+            }
+            if (!registrationOpen) {
+                return res.status(403).json({
+                    message: "Account creation is unavailable. Please contact your ASTU administrator."
+                });
+            }
+
             const body = getBody(req);
             const name = getTrimmedString(body.name);
             const password = typeof body.password === "string" ? body.password : "";
